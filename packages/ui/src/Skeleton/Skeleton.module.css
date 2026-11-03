@@ -1,0 +1,25 @@
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--lumo-bg-surface-2) 25%,
+    var(--lumo-bg-surface-3) 50%,
+    var(--lumo-bg-surface-2) 75%
+  );
+  background-size: 200% 100%;
+  animation: lumo-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes lumo-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}

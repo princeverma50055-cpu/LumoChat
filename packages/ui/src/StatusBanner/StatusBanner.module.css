@@ -1,0 +1,118 @@
+.banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lumo-space-2);
+  padding: var(--lumo-space-4);
+  border-radius: var(--lumo-radius-md);
+  border: 1px solid var(--lumo-border-subtle);
+  background: var(--lumo-bg-surface-1);
+}
+
+.toneSuccess {
+  background: var(--lumo-status-success-bg);
+  border-color: var(--lumo-status-success-border);
+}
+
+.toneWarning {
+  background: var(--lumo-status-warning-bg);
+  border-color: var(--lumo-status-warning-border);
+}
+
+.toneError {
+  background: var(--lumo-status-error-bg);
+  border-color: var(--lumo-status-error-border);
+}
+
+.headerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--lumo-space-3);
+}
+
+.badgeGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--lumo-space-2);
+}
+
+.indicatorDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.toneSuccess .indicatorDot,
+.toneSuccess .statusCode {
+  color: var(--lumo-status-success-text);
+}
+
+.toneWarning .indicatorDot,
+.toneWarning .statusCode {
+  color: var(--lumo-status-warning-text);
+}
+
+.toneError .indicatorDot,
+.toneError .statusCode {
+  color: var(--lumo-status-error-text);
+}
+
+.subsystemLabel {
+  font-weight: 700;
+  font-size: 0.875rem;
+  color: var(--lumo-text-primary);
+}
+
+.statusCode {
+  font-family: var(--lumo-font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--lumo-radius-xs);
+  background: rgba(0, 0, 0, 0.25);
+  letter-spacing: 0.03em;
+}
+
+.explanation {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--lumo-text-secondary);
+}
+
+.remediation {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--lumo-text-muted);
+}
+
+.retryButton {
+  font-family: var(--lumo-font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: var(--lumo-radius-xs);
+  border: 1px solid var(--lumo-border-strong);
+  background: var(--lumo-bg-surface-2);
+  color: var(--lumo-text-primary);
+  cursor: pointer;
+  transition: background var(--lumo-transition-fast);
+}
+
+.retryButton:hover:not(:disabled) {
+  background: var(--lumo-bg-surface-3);
+}
+
+.retryButton:focus-visible {
+  outline: none;
+  box-shadow: var(--lumo-focus-ring);
+}
+
+.retryButton:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

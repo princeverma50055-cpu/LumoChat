@@ -1,0 +1,129 @@
+.button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--lumo-space-2);
+  font-family: var(--lumo-font-sans);
+  font-weight: 600;
+  line-height: 1.2;
+  border-radius: var(--lumo-radius-md);
+  border: 1px solid transparent;
+  cursor: pointer;
+  user-select: none;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background var(--lumo-transition-fast),
+    border-color var(--lumo-transition-fast),
+    color var(--lumo-transition-fast),
+    box-shadow var(--lumo-transition-fast),
+    transform var(--lumo-transition-fast);
+}
+
+.button:focus-visible {
+  outline: none;
+  box-shadow: var(--lumo-focus-ring);
+}
+
+.button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.size-sm {
+  height: 34px;
+  padding: 0 var(--lumo-space-3);
+  font-size: 0.8125rem;
+}
+
+.size-md {
+  height: 42px;
+  padding: 0 var(--lumo-space-4);
+  font-size: 0.9375rem;
+}
+
+.size-lg {
+  height: 50px;
+  padding: 0 var(--lumo-space-6);
+  font-size: 1rem;
+}
+
+.fullWidth {
+  width: 100%;
+}
+
+.variant-primary {
+  background: var(--lumo-gradient-brand);
+  color: #ffffff;
+  box-shadow: var(--lumo-shadow-sm);
+}
+
+.variant-primary:hover:not(:disabled) {
+  box-shadow: var(--lumo-shadow-glow);
+  transform: translateY(-1px);
+}
+
+.variant-secondary {
+  background: var(--lumo-bg-surface-2);
+  color: var(--lumo-text-primary);
+  border-color: var(--lumo-border-subtle);
+}
+
+.variant-secondary:hover:not(:disabled) {
+  background: var(--lumo-bg-surface-3);
+  border-color: var(--lumo-border-strong);
+}
+
+.variant-outline {
+  background: transparent;
+  color: var(--lumo-text-primary);
+  border-color: var(--lumo-border-strong);
+}
+
+.variant-outline:hover:not(:disabled) {
+  border-color: var(--lumo-accent-cyan);
+  background: rgba(6, 182, 212, 0.08);
+}
+
+.variant-ghost {
+  background: transparent;
+  color: var(--lumo-text-secondary);
+}
+
+.variant-ghost:hover:not(:disabled) {
+  background: var(--lumo-bg-surface-2);
+  color: var(--lumo-text-primary);
+}
+
+.variant-danger {
+  background: var(--lumo-status-error-bg);
+  color: var(--lumo-status-error-text);
+  border-color: var(--lumo-status-error-border);
+}
+
+.variant-danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.25);
+}
+
+.iconSlot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: lumo-spin 0.65s linear infinite;
+}
+
+@keyframes lumo-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

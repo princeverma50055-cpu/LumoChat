@@ -1,0 +1,32 @@
+.toggleBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lumo-space-2);
+  height: 36px;
+  padding: 0 var(--lumo-space-3);
+  border-radius: var(--lumo-radius-md);
+  border: 1px solid var(--lumo-border-subtle);
+  background: var(--lumo-bg-surface-2);
+  color: var(--lumo-text-primary);
+  font-family: var(--lumo-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--lumo-transition-fast),
+    border-color var(--lumo-transition-fast);
+}
+
+.toggleBtn:hover {
+  background: var(--lumo-bg-surface-3);
+  border-color: var(--lumo-border-strong);
+}
+
+.toggleBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--lumo-focus-ring);
+}
+
+.modeText {
+  line-height: 1;
+}

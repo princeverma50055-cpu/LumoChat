@@ -1,0 +1,167 @@
+/**
+ * =============================================================================
+ * LUMO PLATFORM — OFFICIAL DESIGN TOKENS
+ * Parent Organization: ProjectX Hub (https://projectxhub.in)
+ * Founder & Owner: Prince Verma
+ * Visual Identity: Deep Obsidian Dark Default, Electric Blue, Cyber Violet & Cyan Accents
+ * =============================================================================
+ */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Core Backgrounds */
+  --lumo-bg-canvas: #060913;
+  --lumo-bg-surface-1: #0c1222;
+  --lumo-bg-surface-2: #121b31;
+  --lumo-bg-surface-3: #1a2642;
+  --lumo-bg-elevated: rgba(18, 27, 49, 0.86);
+  --lumo-bg-glass: rgba(12, 18, 34, 0.78);
+
+  /* Foreground / Typography Colors (WCAG AA/AAA Contrast Verified) */
+  --lumo-text-primary: #f2f6ff;
+  --lumo-text-secondary: #b0c0de;
+  --lumo-text-muted: #7689ad;
+  --lumo-text-inverse: #060913;
+
+  /* Brand Accents: Blue, Violet, Cyan */
+  --lumo-accent-blue: #3b82f6;
+  --lumo-accent-blue-hover: #2563eb;
+  --lumo-accent-violet: #8b5cf6;
+  --lumo-accent-violet-hover: #7c3aed;
+  --lumo-accent-cyan: #06b6d4;
+  --lumo-accent-cyan-hover: #0891b2;
+
+  /* Signature LUMO Gradients */
+  --lumo-gradient-brand: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 52%, #06b6d4 100%);
+  --lumo-gradient-surface: linear-gradient(180deg, rgba(59, 130, 246, 0.08) 0%, rgba(139, 92, 246, 0.03) 100%);
+  --lumo-gradient-glow: radial-gradient(circle at 50% 0%, rgba(59, 130, 246, 0.22), rgba(139, 92, 246, 0.08) 45%, transparent 75%);
+
+  /* Borders & Dividers */
+  --lumo-border-subtle: rgba(148, 163, 184, 0.14);
+  --lumo-border-strong: rgba(148, 163, 184, 0.28);
+  --lumo-border-accent: rgba(59, 130, 246, 0.55);
+
+  /* Semantic Status Colors */
+  --lumo-status-success-bg: rgba(16, 185, 129, 0.14);
+  --lumo-status-success-text: #34d399;
+  --lumo-status-success-border: rgba(16, 185, 129, 0.38);
+
+  --lumo-status-warning-bg: rgba(245, 158, 11, 0.14);
+  --lumo-status-warning-text: #fbbf24;
+  --lumo-status-warning-border: rgba(245, 158, 11, 0.42);
+
+  --lumo-status-error-bg: rgba(239, 68, 68, 0.15);
+  --lumo-status-error-text: #f87171;
+  --lumo-status-error-border: rgba(239, 68, 68, 0.45);
+
+  --lumo-status-info-bg: rgba(6, 182, 212, 0.14);
+  --lumo-status-info-text: #22d3ee;
+  --lumo-status-info-border: rgba(6, 182, 212, 0.42);
+
+  /* Shadows */
+  --lumo-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35);
+  --lumo-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --lumo-shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.62);
+  --lumo-shadow-glow: 0 0 28px rgba(59, 130, 246, 0.28);
+
+  /* Focus Ring */
+  --lumo-focus-ring: 0 0 0 2px var(--lumo-bg-canvas), 0 0 0 4px var(--lumo-accent-cyan);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Core Backgrounds */
+  --lumo-bg-canvas: #f8faff;
+  --lumo-bg-surface-1: #ffffff;
+  --lumo-bg-surface-2: #f1f5fe;
+  --lumo-bg-surface-3: #e4ecfb;
+  --lumo-bg-elevated: rgba(255, 255, 255, 0.92);
+  --lumo-bg-glass: rgba(255, 255, 255, 0.84);
+
+  /* Foreground / Typography Colors */
+  --lumo-text-primary: #0b132b;
+  --lumo-text-secondary: #334155;
+  --lumo-text-muted: #64748b;
+  --lumo-text-inverse: #ffffff;
+
+  /* Brand Accents */
+  --lumo-accent-blue: #2563eb;
+  --lumo-accent-blue-hover: #1d4ed8;
+  --lumo-accent-violet: #7c3aed;
+  --lumo-accent-violet-hover: #6d28d9;
+  --lumo-accent-cyan: #0891b2;
+  --lumo-accent-cyan-hover: #0e7490;
+
+  /* Gradients */
+  --lumo-gradient-brand: linear-gradient(135deg, #2563eb 0%, #7c3aed 52%, #0891b2 100%);
+  --lumo-gradient-surface: linear-gradient(180deg, rgba(37, 99, 235, 0.05) 0%, rgba(124, 58, 237, 0.02) 100%);
+  --lumo-gradient-glow: radial-gradient(circle at 50% 0%, rgba(37, 99, 235, 0.12), rgba(124, 58, 237, 0.04) 45%, transparent 75%);
+
+  /* Borders & Dividers */
+  --lumo-border-subtle: rgba(15, 23, 42, 0.1);
+  --lumo-border-strong: rgba(15, 23, 42, 0.2);
+  --lumo-border-accent: rgba(37, 99, 235, 0.45);
+
+  /* Semantic Status Colors */
+  --lumo-status-success-bg: rgba(16, 185, 129, 0.12);
+  --lumo-status-success-text: #047857;
+  --lumo-status-success-border: rgba(5, 150, 105, 0.35);
+
+  --lumo-status-warning-bg: rgba(245, 158, 11, 0.14);
+  --lumo-status-warning-text: #b45309;
+  --lumo-status-warning-border: rgba(217, 119, 6, 0.38);
+
+  --lumo-status-error-bg: rgba(239, 68, 68, 0.12);
+  --lumo-status-error-text: #b91c1c;
+  --lumo-status-error-border: rgba(220, 38, 38, 0.38);
+
+  --lumo-status-info-bg: rgba(6, 182, 212, 0.12);
+  --lumo-status-info-text: #0e7490;
+  --lumo-status-info-border: rgba(8, 145, 178, 0.35);
+
+  /* Shadows */
+  --lumo-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --lumo-shadow-md: 0 6px 18px rgba(15, 23, 42, 0.08);
+  --lumo-shadow-lg: 0 16px 36px rgba(15, 23, 42, 0.12);
+  --lumo-shadow-glow: 0 0 24px rgba(37, 99, 235, 0.18);
+
+  /* Focus Ring */
+  --lumo-focus-ring: 0 0 0 2px var(--lumo-bg-canvas), 0 0 0 4px var(--lumo-accent-blue);
+}
+
+/* Dimension, Typography & Motion Scales */
+:root {
+  --lumo-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
+  --lumo-font-mono: "JetBrains Mono", "Fira Code", "SFMono-Regular", Consolas, monospace;
+
+  --lumo-radius-xs: 6px;
+  --lumo-radius-sm: 8px;
+  --lumo-radius-md: 12px;
+  --lumo-radius-lg: 16px;
+  --lumo-radius-xl: 24px;
+  --lumo-radius-pill: 9999px;
+
+  --lumo-space-1: 0.25rem;
+  --lumo-space-2: 0.5rem;
+  --lumo-space-3: 0.75rem;
+  --lumo-space-4: 1rem;
+  --lumo-space-5: 1.25rem;
+  --lumo-space-6: 1.5rem;
+  --lumo-space-8: 2rem;
+  --lumo-space-10: 2.5rem;
+  --lumo-space-12: 3rem;
+  --lumo-space-16: 4rem;
+
+  --lumo-transition-fast: 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  --lumo-transition-base: 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --lumo-transition-fast: 0ms;
+    --lumo-transition-base: 0ms;
+  }
+}

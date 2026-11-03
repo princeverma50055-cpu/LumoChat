@@ -1,0 +1,86 @@
+.pageGrid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lumo-space-6);
+  max-width: 860px;
+  margin: 0 auto;
+}
+
+.sectionTitle {
+  margin: 0 0 var(--lumo-space-2) 0;
+  font-size: 1.35rem;
+}
+
+.sectionDesc {
+  margin: 0 0 var(--lumo-space-4) 0;
+  font-size: 0.875rem;
+  color: var(--lumo-text-secondary);
+}
+
+.formGrid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lumo-space-4);
+}
+
+.fieldRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.input,
+.textarea,
+.select {
+  padding: 10px 12px;
+  border-radius: var(--lumo-radius-sm);
+  border: 1px solid var(--lumo-border-strong);
+  background: var(--lumo-bg-surface-2);
+  color: var(--lumo-text-primary);
+  font-family: var(--lumo-font-sans);
+  font-size: 0.925rem;
+}
+
+.checkboxRow {
+  display: flex;
+  align-items: center;
+  gap: var(--lumo-space-3);
+  font-size: 0.9rem;
+}
+
+.sessionList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lumo-space-3);
+}
+
+.sessionItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--lumo-space-3);
+  padding: var(--lumo-space-3) var(--lumo-space-4);
+  border-radius: var(--lumo-radius-md);
+  background: var(--lumo-bg-surface-2);
+  border: 1px solid var(--lumo-border-subtle);
+}
+
+.sessionMeta {
+  font-size: 0.8rem;
+  color: var(--lumo-text-muted);
+}
+
+.noticeBanner {
+  padding: var(--lumo-space-3);
+  border-radius: var(--lumo-radius-sm);
+  background: var(--lumo-status-info-bg);
+  border: 1px solid var(--lumo-status-info-border);
+  color: var(--lumo-status-info-text);
+  font-size: 0.85rem;
+}

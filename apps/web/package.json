@@ -1,0 +1,29 @@
+{
+  "name": "@lumo/web",
+  "version": "0.2.0",
+  "private": true,
+  "description": "LUMO Main Web Application & Workspace (Owned by ProjectX Hub | Prince Verma)",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@lumo/api-client": "*",
+    "@lumo/design-tokens": "*",
+    "@lumo/types": "*",
+    "@lumo/ui": "*",
+    "next": "^15.0.3",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.48.2",
+    "@types/node": "^22.9.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.6.3"
+  }
+}

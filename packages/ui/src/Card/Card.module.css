@@ -1,0 +1,33 @@
+.card {
+  background: var(--lumo-bg-surface-1);
+  border: 1px solid var(--lumo-border-subtle);
+  border-radius: var(--lumo-radius-lg);
+  box-shadow: var(--lumo-shadow-sm);
+  transition:
+    transform var(--lumo-transition-base),
+    border-color var(--lumo-transition-base),
+    box-shadow var(--lumo-transition-base);
+}
+
+.pad-sm {
+  padding: var(--lumo-space-4);
+}
+
+.pad-md {
+  padding: var(--lumo-space-6);
+}
+
+.pad-lg {
+  padding: var(--lumo-space-8);
+}
+
+.interactive:hover {
+  transform: translateY(-2px);
+  border-color: var(--lumo-border-accent);
+  box-shadow: var(--lumo-shadow-md);
+}
+
+.accentGlow {
+  background-image: var(--lumo-gradient-surface);
+  border-color: var(--lumo-border-accent);
+}

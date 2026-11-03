@@ -1,0 +1,25 @@
+{
+  "name": "lumo-platform",
+  "version": "0.1.0-phase0",
+  "private": true,
+  "description": "LUMO — Independent AI Platform owned and operated by ProjectX Hub (Founded by Prince Verma)",
+  "author": "Prince Verma <founder@projectxhub.in> (https://projectxhub.in)",
+  "license": "UNLICENSED",
+  "homepage": "https://projectxhub.in",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "validate:env": "python3 scripts/setup/validate_env.py",
+    "test:phase0": "python3 scripts/health/check_foundation.py",
+    "build": "npm run build --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test:phase0 && npm run test --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20.10.0",
+    "npm": ">=10.0.0"
+  }
+}

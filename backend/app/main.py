@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+import importlib.util
+import logging
+import os
+from pathlib import Path
+import sys
+import time
+import uuid
+from typing import AsyncGenerator
+
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BACKEND_ROOT = REPO_ROOT / "backend"
+SERVICES_API_ROOT = REPO_ROOT / "services" / "api"
+
+for extra_path in (SERVICES_API_ROOT, REPO_ROOT, BACKEND_ROOT):
+    path_str = str(extra_path)
+    if path_str in sys.path:
+        sys.path.remove(path_str)
+    sys.path.insert(0, path_str)
+
+from backend.app.core.middleware.tenant import TenantContextMiddleware
+from backend.app.core.service_bridge import get_incident_detector, get_safety_evaluator
+from backend.app.core.service_loader import service_registry
+from backend.app.db.seed import seed_lumo_defaults
+from backend.app.db.session import AsyncSessionLocal, engine
+from backend.app.models import Base
+import backend.app.models.core  # noqa: F401
+import backend.app.models.chat  # noqa: F401
+import backend.app.models.rag  # noqa: F401
+import backend.app.models.ai_agents  # noqa: F401
+import backend.app.models.billing_ops  # noqa: F401
+
+from backend.app.api.routers import (
+    admin,
+    ai,
+    auth as rbac_auth_router,
+    billing,
+    chat,
+    developer,
+    external_v1,
+    library,
+    memory_agents,
+    research,
+    search_code,
+    system,
+    vision_voice,
+)
+
+logger = logging.getLogger("lumo.main")
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+
+
+def _load_phase2_router(module_filename: str):
+    """Loads a router module from `services/api/app/api/v1/` without shadowing `backend/app`."""
+    file_path = SERVICES_API_ROOT / "app" / "api" / "v1" / f"{module_filename}.py"
+    if not file_path.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location(f"lumo_phase2_{module_filename}", str(file_path))
+        if spec and spec.loader:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return getattr(mod, "router", None)
+    except Exception as exc:
+        logger.warning("Deferred loading Phase 2 router %s: %s", module_filename, exc)
+        return None
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
+    """Initializes pgvector extension, creates all 32 tables in Neon DB, and runs idempotent seed."""
+    logger.info("Starting Unified LUMO Backend (Render + Neon DB)...")
+    service_registry.initialize_all()
+
+    if os.getenv("LUMO_AUTO_CREATE_TABLES", "true").lower() == "true":
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
+                await conn.run_sync(Base.metadata.create_all)
+            logger.info("Verified PostgreSQL pgvector extension and all 32 LUMO tables on Neon DB.")
+        except Exception as exc:
+            logger.warning(f"Database schema auto-initialization warning: {exc}")
+
+    if os.getenv("LUMO_AUTO_SEED", "true").lower() == "true":
+        try:
+            async with AsyncSessionLocal() as session:
+                seed_result = await seed_lumo_defaults(session)
+                logger.info(f"Idempotent startup seed complete: {seed_result}")
+        except Exception as exc:
+            logger.warning(f"Startup auto-seed deferred: {exc}")
+
+    yield
+
+    logger.info("Shutting down LUMO database connection pool...")
+    await engine.dispose()
+
+
+def create_lumo_app() -> FastAPI:
+    app = FastAPI(
+        title="LUMO — Private Self-Hosted AI Platform API",
+        description=(
+            "Unified Production Backend for LUMO Chat, Library (pgvector RAG), "
+            "Search, Code Sandbox, Vision & Voice, Multi-Tier Memory, Autonomous Agents, "
+            "Developer Gateway (/v1/*), Razorpay Billing, Admin Console, and AI Research."
+        ),
+        version="1.0.0",
+        docs_url="/api/docs",
+        redoc_url="/api/redoc",
+        openapi_url="/api/openapi.json",
+        lifespan=lifespan,
+    )
+
+    raw_origins = os.getenv(
+        "CORS_ALLOWED_ORIGINS",
+        "https://lumochat-theta.vercel.app,https://projectxhub.in,https://www.projectxhub.in,http://localhost:3000,capacitor://localhost",
+    )
+    allowed_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_origin_regex=r"https://.*\.vercel\.app",
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-CSRF-Token",
+            "X-Requested-With",
+            "X-Correlation-ID",
+            "X-Razorpay-Signature",
+            "traceparent",
+        ],
+        expose_headers=[
+            "X-Correlation-ID",
+            "X-Process-Time-Ms",
+            "X-Tenant-Context",
+            "X-RateLimit-Limit",
+            "X-RateLimit-Remaining",
+            "X-RateLimit-Reset",
+            "traceparent",
+        ],
+    )
+
+    app.add_middleware(TenantContextMiddleware)
+
+    @app.middleware("http")
+    async def observability_and_timing_middleware(request: Request, call_next):
+        correlation_id = request.headers.get("X-Correlation-ID") or str(uuid.uuid4())
+        request.state.correlation_id = correlation_id
+        start_t = time.perf_counter()
+
+        response = await call_next(request)
+
+        elapsed_ms = round((time.perf_counter() - start_t) * 1000, 2)
+        response.headers["X-Correlation-ID"] = correlation_id
+        response.headers["X-Process-Time-Ms"] = str(elapsed_ms)
+        return response
+
+    @app.exception_handler(HTTPException)
+    async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "detail": exc.detail,
+                "error": {
+                    "code": exc.status_code,
+                    "message": exc.detail,
+                    "correlation_id": getattr(request.state, "correlation_id", None),
+                },
+            },
+            headers=getattr(exc, "headers", None),
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={
+                "detail": "Request payload validation failed",
+                "error": {
+                    "code": 422,
+                    "message": "Request payload validation failed",
+                    "details": exc.errors(),
+                    "correlation_id": getattr(request.state, "correlation_id", None),
+                },
+            },
+        )
+
+    for r_name in ("auth", "users", "health"):
+        r_obj = _load_phase2_router(r_name)
+        if r_obj is not None:
+            app.include_router(r_obj, prefix="/api/v1")
+
+    app.include_router(rbac_auth_router.router)
+    app.include_router(system.router)
+    app.include_router(system.router, prefix="/api/v1")
+    app.include_router(ai.router)
+    app.include_router(chat.router)
+    app.include_router(library.router)
+    app.include_router(search_code.router)
+    app.include_router(vision_voice.router)
+    app.include_router(memory_agents.router)
+    app.include_router(developer.router)
+    app.include_router(external_v1.router)
+    app.include_router(billing.router)
+    app.include_router(admin.router)
+    app.include_router(research.router)
+
+    @app.get("/", tags=["Discovery"])
+    async def root_discovery() -> dict:
+        safety_ready = get_safety_evaluator() is not None
+        obs_ready = get_incident_detector() is not None
+        return {
+            "service": "LUMO Self-Hosted AI Platform",
+            "owner": "Prince Verma | ProjectX Hub (https://projectxhub.in)",
+            "version": "1.0.0",
+            "status": "online",
+            "security_firewall_active": safety_ready,
+            "observability_active": obs_ready,
+            "service_registry": service_registry.summary(),
+            "docs": "/api/docs",
+            "openai_compatible_base_url": "/v1",
+        }
+
+    return app
+
+
+app = create_lumo_app()

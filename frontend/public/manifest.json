@@ -1,0 +1,46 @@
+{
+  "name": "LUMO — Private Self-Hosted AI Platform",
+  "short_name": "LUMO AI",
+  "description": "Self-hosted multimodal AI chat, RAG library, code sandbox, and autonomous agents by ProjectX Hub.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#09090b",
+  "theme_color": "#4f46e5",
+  "categories": ["productivity", "developer", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/lumo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/lumo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "New LUMO Chat",
+      "short_name": "Chat",
+      "url": "/chat",
+      "description": "Start a new streaming conversation"
+    },
+    {
+      "name": "LUMO Library & RAG",
+      "short_name": "Library",
+      "url": "/library",
+      "description": "Search your pgvector knowledge base"
+    },
+    {
+      "name": "LUMO Voice Studio",
+      "short_name": "Voice",
+      "url": "/voice",
+      "description": "Launch Whisper STT & Neural TTS voice mode"
+    }
+  ]
+}

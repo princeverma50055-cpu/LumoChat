@@ -1,0 +1,48 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--lumo-radius-pill);
+  font-family: var(--lumo-font-mono);
+  font-size: 0.725rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+}
+
+.tone-brand {
+  background: rgba(139, 92, 246, 0.16);
+  color: #c4b5fd;
+  border-color: rgba(139, 92, 246, 0.38);
+}
+
+.tone-cyan {
+  background: var(--lumo-status-info-bg);
+  color: var(--lumo-status-info-text);
+  border-color: var(--lumo-status-info-border);
+}
+
+.tone-neutral {
+  background: var(--lumo-bg-surface-2);
+  color: var(--lumo-text-secondary);
+  border-color: var(--lumo-border-subtle);
+}
+
+.tone-success {
+  background: var(--lumo-status-success-bg);
+  color: var(--lumo-status-success-text);
+  border-color: var(--lumo-status-success-border);
+}
+
+.tone-warning {
+  background: var(--lumo-status-warning-bg);
+  color: var(--lumo-status-warning-text);
+  border-color: var(--lumo-status-warning-border);
+}
+
+.tone-error {
+  background: var(--lumo-status-error-bg);
+  color: var(--lumo-status-error-text);
+  border-color: var(--lumo-status-error-border);
+}

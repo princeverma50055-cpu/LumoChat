@@ -1,0 +1,50 @@
+@import "../../../../packages/design-tokens/src/tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--lumo-bg-canvas);
+  color: var(--lumo-text-primary);
+  font-family: var(--lumo-font-sans);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+code,
+pre {
+  font-family: var(--lumo-font-mono);
+}
+
+/* Keyboard Accessibility Skip Link */
+.lumo-skip-link {
+  position: absolute;
+  top: -100px;
+  left: var(--lumo-space-4);
+  z-index: 9999;
+  padding: var(--lumo-space-2) var(--lumo-space-4);
+  background: var(--lumo-accent-cyan);
+  color: #060913;
+  font-weight: 700;
+  border-radius: var(--lumo-radius-sm);
+  transition: top var(--lumo-transition-fast);
+}
+
+.lumo-skip-link:focus {
+  top: var(--lumo-space-3);
+  outline: none;
+  box-shadow: var(--lumo-focus-ring);
+}

@@ -1,0 +1,79 @@
+.brandLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lumo-space-3);
+  color: var(--lumo-text-primary);
+  text-decoration: none;
+  border-radius: var(--lumo-radius-sm);
+  transition: opacity var(--lumo-transition-fast);
+}
+
+.brandLink:focus-visible {
+  outline: none;
+  box-shadow: var(--lumo-focus-ring);
+}
+
+.emblemWrapper {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.size-sm .svgIcon {
+  width: 28px;
+  height: 28px;
+}
+
+.size-md .svgIcon {
+  width: 36px;
+  height: 36px;
+}
+
+.size-lg .svgIcon {
+  width: 44px;
+  height: 44px;
+}
+
+.textColumn {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.wordmarkRow {
+  display: flex;
+  align-items: center;
+  gap: var(--lumo-space-2);
+}
+
+.productName {
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  font-size: 1.15rem;
+  background: var(--lumo-gradient-brand);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.size-lg .productName {
+  font-size: 1.4rem;
+}
+
+.orgBadge {
+  font-family: var(--lumo-font-mono);
+  font-size: 0.65rem;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: var(--lumo-radius-xs);
+  background: var(--lumo-bg-surface-2);
+  border: 1px solid var(--lumo-border-subtle);
+  color: var(--lumo-text-secondary);
+}
+
+.tagline {
+  font-size: 0.72rem;
+  color: var(--lumo-text-muted);
+  margin-top: 2px;
+}

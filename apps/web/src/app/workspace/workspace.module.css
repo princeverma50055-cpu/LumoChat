@@ -1,0 +1,209 @@
+.workspaceGrid {
+  display: grid;
+  grid-template-columns: 270px 1fr;
+  gap: var(--lumo-space-6);
+  align-items: start;
+}
+
+.sidebar {
+  background: var(--lumo-bg-surface-1);
+  border: 1px solid var(--lumo-border-subtle);
+  border-radius: var(--lumo-radius-lg);
+  padding: var(--lumo-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--lumo-space-4);
+}
+
+.sidebarHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: var(--lumo-space-3);
+  border-bottom: 1px solid var(--lumo-border-subtle);
+}
+
+.sidebarTitle {
+  font-weight: 700;
+  font-size: 0.925rem;
+}
+
+.moduleList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.moduleSwitchBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: var(--lumo-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--lumo-text-secondary);
+  font-family: var(--lumo-font-sans);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background var(--lumo-transition-fast),
+    color var(--lumo-transition-fast);
+}
+
+.moduleSwitchBtn:hover {
+  background: var(--lumo-bg-surface-2);
+  color: var(--lumo-text-primary);
+}
+
+.moduleSwitchBtnActive {
+  background: var(--lumo-bg-surface-2);
+  border-color: var(--lumo-border-accent);
+  color: var(--lumo-text-primary);
+  font-weight: 600;
+}
+
+.modStatusDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--lumo-status-warning-text);
+}
+
+.modStatusDot[data-operational="true"] {
+  background: var(--lumo-status-success-text);
+}
+
+.sidebarFooter {
+  padding-top: var(--lumo-space-3);
+  border-top: 1px solid var(--lumo-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sidebarMeta {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--lumo-text-muted);
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lumo-space-5);
+}
+
+.stageTitleRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--lumo-space-4);
+  flex-wrap: wrap;
+}
+
+.stageTitle {
+  margin: 0 0 6px 0;
+  font-size: 1.4rem;
+}
+
+.stageDescription {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--lumo-text-secondary);
+}
+
+.interactionCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lumo-space-5);
+}
+
+.emptyConversationState {
+  padding: var(--lumo-space-6);
+  border-radius: var(--lumo-radius-md);
+  background: var(--lumo-bg-surface-2);
+  border: 1px dashed var(--lumo-border-strong);
+  text-align: center;
+}
+
+.emptyStateHeading {
+  margin: 0 0 var(--lumo-space-2) 0;
+  font-size: 1.1rem;
+}
+
+.emptyStateSubtext {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--lumo-text-secondary);
+}
+
+.honestRejectionAlert {
+  padding: var(--lumo-space-3) var(--lumo-space-4);
+  border-radius: var(--lumo-radius-sm);
+  background: var(--lumo-status-error-bg);
+  border: 1px solid var(--lumo-status-error-border);
+  color: var(--lumo-status-error-text);
+  font-family: var(--lumo-font-mono);
+  font-size: 0.8125rem;
+}
+
+.composerForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lumo-space-3);
+}
+
+.promptTextarea {
+  width: 100%;
+  padding: var(--lumo-space-3) var(--lumo-space-4);
+  border-radius: var(--lumo-radius-md);
+  border: 1px solid var(--lumo-border-strong);
+  background: var(--lumo-bg-surface-2);
+  color: var(--lumo-text-primary);
+  font-family: var(--lumo-font-sans);
+  font-size: 0.9375rem;
+  resize: vertical;
+}
+
+.promptTextarea:focus {
+  outline: none;
+  border-color: var(--lumo-accent-cyan);
+  box-shadow: var(--lumo-focus-ring);
+}
+
+.composerActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--lumo-space-3);
+}
+
+.composerHint {
+  font-size: 0.8rem;
+  color: var(--lumo-text-muted);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+@media (max-width: 860px) {
+  .workspaceGrid {
+    grid-template-columns: 1fr;
+  }
+}

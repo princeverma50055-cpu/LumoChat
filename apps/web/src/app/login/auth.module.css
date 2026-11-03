@@ -1,0 +1,101 @@
+.authWrapper {
+  max-width: 480px;
+  margin: var(--lumo-space-8) auto;
+}
+
+.formHeading {
+  margin: 0 0 var(--lumo-space-2) 0;
+  font-size: 1.6rem;
+  font-weight: 800;
+}
+
+.formSubheading {
+  margin: 0 0 var(--lumo-space-6) 0;
+  font-size: 0.9rem;
+  color: var(--lumo-text-secondary);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lumo-space-4);
+}
+
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--lumo-text-primary);
+}
+
+.input {
+  height: 42px;
+  padding: 0 var(--lumo-space-3);
+  border-radius: var(--lumo-radius-sm);
+  border: 1px solid var(--lumo-border-strong);
+  background: var(--lumo-bg-surface-2);
+  color: var(--lumo-text-primary);
+  font-family: var(--lumo-font-sans);
+  font-size: 0.9375rem;
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--lumo-accent-cyan);
+  box-shadow: var(--lumo-focus-ring);
+}
+
+.errorBox {
+  padding: var(--lumo-space-3);
+  border-radius: var(--lumo-radius-sm);
+  background: var(--lumo-status-error-bg);
+  border: 1px solid var(--lumo-status-error-border);
+  color: var(--lumo-status-error-text);
+  font-size: 0.85rem;
+}
+
+.successBox {
+  padding: var(--lumo-space-3);
+  border-radius: var(--lumo-radius-sm);
+  background: var(--lumo-status-success-bg);
+  border: 1px solid var(--lumo-status-success-border);
+  color: var(--lumo-status-success-text);
+  font-size: 0.85rem;
+}
+
+.devTokenBox {
+  padding: var(--lumo-space-3);
+  border-radius: var(--lumo-radius-sm);
+  background: var(--lumo-status-warning-bg);
+  border: 1px solid var(--lumo-status-warning-border);
+  color: var(--lumo-status-warning-text);
+  font-family: var(--lumo-font-mono);
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+
+.footerLinks {
+  margin-top: var(--lumo-space-5);
+  padding-top: var(--lumo-space-4);
+  border-top: 1px solid var(--lumo-border-subtle);
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--lumo-space-2);
+  font-size: 0.85rem;
+  color: var(--lumo-text-secondary);
+}
+
+.linkAccent {
+  color: var(--lumo-accent-cyan);
+  font-weight: 600;
+}
+
+.linkAccent:hover {
+  text-decoration: underline;
+}

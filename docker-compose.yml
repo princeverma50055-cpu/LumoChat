@@ -1,0 +1,69 @@
+name: lumo-platform
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: lumo-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-lumo_db}
+      POSTGRES_USER: ${POSTGRES_USER:-lumo_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_LOCAL_DB_PASSWORD_MIN_16_CHARS}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - lumo_postgres_data:/var/lib/postgresql/data
+      - ./infra/docker/postgres/init-db.sql:/docker-entrypoint-initdb.d/01-init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-lumo_user} -d ${POSTGRES_DB:-lumo_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - lumo_internal
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: lumo-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD:-CHANGE_ME_LOCAL_REDIS_PASSWORD}
+      --appendonly yes
+      --maxmemory 256mb
+      --maxmemory-policy volatile-lru
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - lumo_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-CHANGE_ME_LOCAL_REDIS_PASSWORD}", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - lumo_internal
+
+  searxng:
+    image: searxng/searxng:latest
+    container_name: lumo-searxng
+    restart: unless-stopped
+    profiles:
+      - search
+    ports:
+      - "8888:8080"
+    environment:
+      SEARXNG_BASE_URL: http://localhost:8888/
+    volumes:
+      - lumo_searxng_data:/etc/searxng
+    networks:
+      - lumo_internal
+
+volumes:
+  lumo_postgres_data:
+  lumo_redis_data:
+  lumo_searxng_data:
+
+networks:
+  lumo_internal:
+    driver: bridge

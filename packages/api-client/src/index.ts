@@ -17,7 +17,7 @@ import type {
 
 const DEFAULT_API_BASE_URL =
   (typeof process !== "undefined" && process.env?.NEXT_PUBLIC_API_URL) ||
-  "http://localhost:8000";
+  "https://lumochat.onrender.com";
 
 let globalCsrfToken: string | null = null;
 

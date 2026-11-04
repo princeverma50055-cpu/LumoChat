@@ -19,7 +19,7 @@ interface NavItem {
 const PRIMARY_NAV: readonly NavItem[] = [
   { label: "Overview", href: "/" },
   { label: "Workspace", href: "/workspace" },
-  { label: "LUMO Chat", href: "/workspace?module=chat" },
+  { label: "LUMO Chat", href: "/chat" },
   { label: "LUMO Search", href: "/workspace?module=search" },
   { label: "LUMO Code", href: "/workspace?module=code" },
   { label: "Developer API", href: "/workspace?module=api" },

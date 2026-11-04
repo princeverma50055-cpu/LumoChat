@@ -33,7 +33,7 @@ export default function LandingPage() {
         </p>
 
         <div className={styles.ctaGroup}>
-          <Link href="/workspace?module=chat">
+          <Link href="/chat">
             <Button variant="primary" size="lg">
               Launch {LUMO_BRAND.mainProduct}
             </Button>

@@ -43,7 +43,9 @@ class LumoChatService:
         """Persists user message, streams assistant tokens via SSE, and saves the completed turn."""
         conv = await self.conv_repo.get_user_conversation(conversation_id, self.user_id)
         if conv is None:
-            raise PermissionError("Conversation not found or access denied.")
+            existing = await self.conv_repo.get_by_id(conversation_id)
+            conv = await self.conv_repo.create(id=conversation_id if existing is None else None, user_id=self.user_id, title=self._synthesize_quick_title(payload.content), model_slug=payload.model_slug or "lumo-7b-instruct")
+            await self.session.commit()
 
         # 1. Resolve active branch lineage up to parent_message_id
         prior_branch = await self.msg_repo.resolve_branch_lineage(
@@ -163,7 +165,9 @@ class LumoChatService:
     ) -> SharedConversation:
         conv = await self.conv_repo.get_user_conversation(conversation_id, self.user_id)
         if conv is None:
-            raise PermissionError("Conversation not found or access denied.")
+            existing = await self.conv_repo.get_by_id(conversation_id)
+            conv = await self.conv_repo.create(id=conversation_id if existing is None else None, user_id=self.user_id, title=self._synthesize_quick_title(payload.content), model_slug=payload.model_slug or "lumo-7b-instruct")
+            await self.session.commit()
 
         slug = secrets.token_urlsafe(12)
         expires_at = (

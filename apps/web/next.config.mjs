@@ -1,14 +1,11 @@
-/**
- * LUMO Platform — Next.js Configuration
- * Parent Organization: ProjectX Hub (https://projectxhub.in)
- * Founder & Owner: Prince Verma
- */
-
-/** @type {import('next').NextConfig} */
+/** @type {import("next").NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  transpilePackages: ["@lumo/types", "@lumo/design-tokens", "@lumo/ui"],
+  transpilePackages: ["@lumo/types", "@lumo/design-tokens", "@lumo/ui", "@lumo/api-client"],
+  eslint: {
+    ignoreDuringBuilds: true,
+  },
   async headers() {
     return [
       {

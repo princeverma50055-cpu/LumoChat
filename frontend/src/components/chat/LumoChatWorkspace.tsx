@@ -61,8 +61,7 @@ export const LumoChatWorkspace: React.FC<LumoChatWorkspaceProps> = ({
         const list: ConversationSummary[] = await res.json();
         setConversations(list);
         if (list.length > 0 && !propConversationId) {
-          setActiveConvId(list[0].id);
-          setTitle(list[0].title);
+          if (list[0]) { setActiveConvId(list[0].id); setTitle(list[0].title); }
         }
       }
     } catch {
@@ -101,7 +100,7 @@ export const LumoChatWorkspace: React.FC<LumoChatWorkspaceProps> = ({
       const thread = await res.json();
       const msgs: ChatMessageNode[] = thread.active_branch_messages || [];
       setMessageTree(msgs);
-      setActiveLeafId(msgs.length > 0 ? msgs[msgs.length - 1].id : null);
+      setActiveLeafId(msgs.length > 0 ? (msgs[msgs.length - 1]?.id ?? null) : null);
     }
   };
 

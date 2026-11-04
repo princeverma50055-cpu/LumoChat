@@ -235,7 +235,7 @@ export const LumoDeveloperPortal: React.FC = () => {
             <form onSubmit={handleRunPlayground} className="space-y-3">
               <select
                 value={playgroundEndpoint}
-                onChange={(e) => setPlaygroundEndpoint(e.target.value as any)}
+                onChange={(e) => setPlaygroundEndpoint(e.target.value as "/v1/chat/completions" | "/v1/models" | "/v1/embeddings")}
                 className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-white"
               >
                 <option value="/v1/chat/completions">POST /v1/chat/completions</option>

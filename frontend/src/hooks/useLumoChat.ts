@@ -24,7 +24,7 @@ export function useLumoChat({
 }: UseLumoChatOptions) {
   const [messageTree, setMessageTree] = useState<ChatMessageNode[]>(initialMessages);
   const [activeLeafId, setActiveLeafId] = useState<string | null>(
-    initialMessages.length > 0 ? initialMessages[initialMessages.length - 1].id : null
+    initialMessages.length > 0 ? (initialMessages[initialMessages.length - 1]?.id ?? null) : null
   );
   const [streamingContent, setStreamingContent] = useState<string>("");
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
@@ -60,7 +60,7 @@ export function useLumoChat({
       while (hasChild) {
         const children = messageTree.filter((m) => m.parent_message_id === currentId);
         if (children.length > 0) {
-          currentId = children[children.length - 1].id;
+          currentId = children[children.length - 1]?.id ?? currentId;
         } else {
           hasChild = false;
         }

@@ -92,7 +92,7 @@ export const LumoMemoryAgentsStudio: React.FC<LumoMemoryAgentsStudioProps> = ({
       const data: AgentItem[] = await res.json();
       setAgents(data);
       if (data.length > 0 && !selectedAgentId) {
-        setSelectedAgentId(data[0].id);
+        if (data[0]) setSelectedAgentId(data[0].id);
       }
     }
   }, [selectedAgentId]);

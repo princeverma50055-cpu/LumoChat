@@ -26,7 +26,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
       <button
         type="button"
         disabled={!canGoPrev}
-        onClick={() => canGoPrev && onSelectBranch(siblings[currentIndex - 1].id)}
+        onClick={() => { const prev = siblings[currentIndex - 1]; if (canGoPrev && prev) onSelectBranch(prev.id); }}
         className="px-1 hover:text-white disabled:opacity-30"
         title="Previous branch"
       >
@@ -38,7 +38,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
       <button
         type="button"
         disabled={!canGoNext}
-        onClick={() => canGoNext && onSelectBranch(siblings[currentIndex + 1].id)}
+        onClick={() => { const next = siblings[currentIndex + 1]; if (canGoNext && next) onSelectBranch(next.id); }}
         className="px-1 hover:text-white disabled:opacity-30"
         title="Next branch"
       >

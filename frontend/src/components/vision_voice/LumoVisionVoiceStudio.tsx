@@ -76,7 +76,7 @@ export const LumoVisionVoiceStudio: React.FC<LumoVisionVoiceStudioProps> = ({
         const reader = new FileReader();
         reader.onload = () => {
           const resultStr = String(reader.result || "");
-          const base64Part = resultStr.includes(",") ? resultStr.split(",", 2)[1] : resultStr;
+          const base64Part = resultStr.includes(",") ? (resultStr.split(",", 2)[1] ?? "") : resultStr;
           const mime = (
             ["image/jpeg", "image/png", "image/webp"].includes(file.type)
               ? file.type
@@ -180,7 +180,7 @@ export const LumoVisionVoiceStudio: React.FC<LumoVisionVoiceStudioProps> = ({
     reader.onload = async () => {
       try {
         const dataUri = String(reader.result || "");
-        const base64Audio = dataUri.includes(",") ? dataUri.split(",", 2)[1] : dataUri;
+        const base64Audio = dataUri.includes(",") ? (dataUri.split(",", 2)[1] ?? "") : dataUri;
 
         const res = await lumoFetch("/api/v1/voice/stt", {
           method: "POST",
@@ -219,7 +219,7 @@ export const LumoVisionVoiceStudio: React.FC<LumoVisionVoiceStudioProps> = ({
     reader.onload = async () => {
       try {
         const dataUri = String(reader.result || "");
-        const base64Audio = dataUri.includes(",") ? dataUri.split(",", 2)[1] : dataUri;
+        const base64Audio = dataUri.includes(",") ? (dataUri.split(",", 2)[1] ?? "") : dataUri;
 
         const res = await lumoFetch("/api/v1/voice/converse", {
           method: "POST",

@@ -58,7 +58,7 @@ export const LumoLibraryManager: React.FC = () => {
       const data: LibraryItem[] = await res.json();
       setLibraries(data);
       if (data.length > 0 && !activeLibraryId) {
-        setActiveLibraryId(data[0].id);
+        if (data[0]) setActiveLibraryId(data[0].id);
       }
     }
   }, [activeLibraryId]);

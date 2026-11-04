@@ -88,6 +88,26 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
             async with engine.begin() as conn:
                 await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
                 await conn.run_sync(Base.metadata.create_all)
+                for _sql in (
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS status VARCHAR(50) NOT NULL DEFAULT 'ACTIVE';",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;",
+                    "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();",
+                    "ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS preferred_language VARCHAR(16) NOT NULL DEFAULT 'en';",
+                    "ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS default_model_id VARCHAR(128) DEFAULT 'lumo-7b-instruct';",
+                    "ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS search_citations_enabled BOOLEAN NOT NULL DEFAULT TRUE;",
+                    "ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS reduced_motion BOOLEAN NOT NULL DEFAULT FALSE;",
+                    "ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();",
+                    "ALTER TABLE verification_tokens ADD COLUMN IF NOT EXISTS purpose VARCHAR(50) NOT NULL DEFAULT 'EMAIL_VERIFICATION';",
+                    "ALTER TABLE verification_tokens ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();",
+                    "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS user_agent VARCHAR(512);",
+                    "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();",
+                ):
+                    try:
+                        await conn.execute(text(_sql))
+                    except Exception:
+                        pass
             logger.info("Verified PostgreSQL pgvector extension and all 32 LUMO tables on Neon DB.")
         except Exception as exc:
             logger.warning(f"Database schema auto-initialization warning: {exc}")

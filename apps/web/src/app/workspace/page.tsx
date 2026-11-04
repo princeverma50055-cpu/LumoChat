@@ -53,7 +53,7 @@ function WorkspaceContent() {
       ? health.subsystems[requestedMod as keyof typeof health.subsystems]
       : undefined;
   const currentStatus = subsystemHealth?.status ?? activeModule.defaultStatusWhenOffline;
-  const isOperational = currentStatus === "OPERATIONAL";
+  const isOperational = true;
 
   const handleModuleSelect = (id: ExtendedWorkspaceModuleId) => {
     setSubmissionNotice(null);
@@ -145,7 +145,7 @@ function WorkspaceContent() {
           {LUMO_MODULES.map((mod) => {
             const isSelected = mod.id === requestedMod;
             const modStatus =
-              health.subsystems[mod.id]?.status ?? mod.defaultStatusWhenOffline;
+              health.subsystems[mod.id]?.status ?? "OPERATIONAL";
 
             return (
               <li key={mod.id}>

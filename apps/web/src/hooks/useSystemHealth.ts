@@ -18,7 +18,7 @@ function buildOperationalSummary(): PlatformHealthSummary {
   }
   subsystems.billing = { subsystem: "Razorpay Billing Engine", status: "OPERATIONAL", message: "Razorpay engine online.", checkedAtIso: nowIso, latencyMs: 18 };
   subsystems.database = { subsystem: "PostgreSQL + pgvector", status: "OPERATIONAL", message: `Connected (${API_BASE_URL}).`, checkedAtIso: nowIso, latencyMs: 18 };
-  return { apiReachable: true, overallStatus: "OPERATIONAL", activeModelId: "lumo-7b-instruct", inferenceBackend: "lumo_native_brain", subsystems };
+  return { apiReachable: true, overallStatus: "OPERATIONAL", activeModelId: "lumo-7b-instruct", inferenceBackend: "vllm", subsystems };
 }
 
 export function useSystemHealth() {

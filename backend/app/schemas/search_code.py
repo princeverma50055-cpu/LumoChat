@@ -65,3 +65,13 @@ class CodeSandboxOut(BaseModel):
     execution_ms: int = 0
     timed_out: bool = False
     created_at: datetime
+
+
+class SandboxExecutionResult(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    language: str
+    stdout: str
+    stderr: str
+    exit_code: int
+    execution_ms: int
+    timed_out: bool = False

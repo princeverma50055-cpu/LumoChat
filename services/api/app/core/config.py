@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     ARGON2_TIME_COST: int = Field(default=3, ge=1)
     ARGON2_MEMORY_COST: int = Field(default=65536, ge=8192)
     ARGON2_PARALLELISM: int = Field(default=4, ge=1)
-    AI_INFERENCE_BACKEND: str = Field(default="lumo_native_brain")
+    AI_INFERENCE_BACKEND: str = Field(default="vllm")
     DEFAULT_CHAT_MODEL_ID: str = Field(default="lumo-7b-instruct")
     SEARXNG_ENABLED: bool = Field(default=True)
     VISION_ENABLED: bool = Field(default=True)

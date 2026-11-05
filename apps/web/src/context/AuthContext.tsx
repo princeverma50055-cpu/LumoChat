@@ -1,9 +1,9 @@
 "use client";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { LumoApiClient, DEFAULT_API_BASE } from "@lumo/api-client";
+import { LumoApiClient } from "@lumo/api-client";
 import type { AuthSessionResult, LoginPayload, LumoUser, RegisterPayload } from "@lumo/types";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_BASE;
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "https://lumochat.onrender.com";
 const STORAGE_USER_KEY = "lumo_active_user_v1";
 
 interface AuthContextValue {

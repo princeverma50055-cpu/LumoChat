@@ -145,7 +145,7 @@ export const LumoChatWorkspace: React.FC<LumoChatWorkspaceProps> = ({
     setLastHi(isHindiOrHinglish(txt));
     const pref = SUB_MODES.find((m) => m.id === subMode)?.prefix || "";
     const full = attached ? `${pref}${txt.trim()}\n[Attached: ${attached}]` : `${pref}${txt.trim()}`;
-    setInputPrompt(""); setAttached(null); setImgPreview(null); setShowPlus(false);
+    if (typeof window !== "undefined" && txt.trim()) { try { const prev = JSON.parse(window.localStorage.getItem("lumo_saved_chats_v3") || "[]"); const item = { id: `c-${Date.now()}`, title: txt.trim().slice(0, 38), updatedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }; window.localStorage.setItem("lumo_saved_chats_v3", JSON.stringify([item, ...prev].slice(0, 20))); } catch {} } setInputPrompt(""); setAttached(null); setImgPreview(null); setShowPlus(false);
     await sendMessage(full, modelSlug);
   };
 

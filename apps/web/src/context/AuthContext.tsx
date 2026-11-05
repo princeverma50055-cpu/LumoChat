@@ -16,7 +16,7 @@ import type {
   RegisterPayload,
 } from "@lumo/types";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "https://lumochat.onrender.com";
 
 interface AuthContextValue {
   user: LumoUser | null;

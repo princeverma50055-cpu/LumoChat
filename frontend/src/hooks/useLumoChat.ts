@@ -3,6 +3,7 @@ import { lumoFetch } from "@lumo/api-client";
 
 export interface ChatMessageNode {
   id: string;
+  conversation_id?: string;
   parent_message_id: string | null;
   role: "system" | "user" | "assistant" | "tool";
   content: string;
@@ -89,7 +90,11 @@ export function useLumoChat({
           const genRes = await lumoFetch("/api/v1/ai/generate", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ model_slug: String(bodyPayload.model_slug || "lumo-7b-instruct"), prompt: String(bodyPayload.content || bodyPayload.new_content || ""), stream: false }),
+            body: JSON.stringify({
+              model_slug: String(body.model_slug || "lumo-7b-instruct"),
+              prompt: promptContent,
+              stream: false,
+            }),
           });
           if (genRes.ok) {
             const genData = await genRes.json();
@@ -97,8 +102,23 @@ export function useLumoChat({
             const aid = `a-${Date.now()}`;
             setMessageTree((prev) => [
               ...prev,
-              { id: uid, conversation_id: conversationId, parent_message_id: activeLeafId, role: "user", content: String(bodyPayload.content || ""), token_count: 8, created_at: new Date().toISOString() },
-              { id: aid, conversation_id: conversationId, parent_message_id: uid, role: "assistant", content: genData.content, token_count: 32, latency_ms: 42, created_at: new Date().toISOString() },
+              {
+                id: uid,
+                parent_message_id: activeLeafId,
+                role: "user",
+                content: promptContent,
+                token_count: Math.max(1, Math.floor(promptContent.length / 4)),
+                created_at: new Date().toISOString(),
+              },
+              {
+                id: aid,
+                parent_message_id: uid,
+                role: "assistant",
+                content: String(genData.content || ""),
+                token_count: 32,
+                latency_ms: 42,
+                created_at: new Date().toISOString(),
+              },
             ]);
             setActiveLeafId(aid);
             return;
@@ -125,8 +145,8 @@ export function useLumoChat({
             let dataStr = "";
 
             for (const line of lines) {
-              if (line.startsWith("event: ")) eventType = line.slice(7).trim();
-              if (line.startsWith("data: ")) dataStr = line.slice(6).trim();
+              if (line.startsWith("event:")) eventType = line.slice(6).trim();
+              if (line.startsWith("data:")) dataStr = line.slice(5).trim();
             }
             if (!dataStr) continue;
             const parsed = JSON.parse(dataStr);
@@ -174,7 +194,7 @@ export function useLumoChat({
         setIsStreaming(false);
       }
     },
-    [onTitleUpdated]
+    [activeLeafId, onTitleUpdated]
   );
 
   const sendMessage = useCallback(

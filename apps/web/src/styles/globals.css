@@ -88,3 +88,24 @@ pre {
 .text-white { color: #fff; } .text-zinc-100, .text-zinc-200, .text-zinc-300 { color: #e4e4e7; } .text-zinc-400, .text-zinc-500 { color: #a1a1aa; }
 .text-xs { font-size: 0.78rem; } .text-sm { font-size: 0.9rem; } .text-base { font-size: 1.02rem; } .font-semibold { font-weight: 600; } .whitespace-pre-wrap { white-space: pre-wrap; }
 input, textarea, select { color: #f4f4f5; background-color: #111625; border: 1px solid #27272a; }
+
+
+@keyframes lumoSpinRing { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+@keyframes lumoFadeSlideUp { 0% { opacity: 0; transform: translateY(10px); } 100% { opacity: 1; transform: translateY(0); } }
+.lumo-v3-shell { display: flex; flex-direction: column; min-height: calc(100dvh - 56px); width: 100%; background: radial-gradient(circle at 15% 10%, rgba(13, 148, 136, 0.14), transparent 45%), #070b12; color: #f1f5f9; border-radius: 14px; border: 1px solid #1e293b; overflow: hidden; }
+.lumo-v3-row1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: rgba(11, 17, 30, 0.95); border-bottom: 1px solid #1e293b; }
+.lumo-v3-row2 { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; background: rgba(15, 23, 42, 0.9); border-bottom: 1px solid #1e293b; }
+.lumo-v3-scroll-strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
+.lumo-v3-scroll-strip::-webkit-scrollbar { display: none; }
+.lumo-v3-mod-pill { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; padding: 5px 12px; border-radius: 9999px; font-size: 0.76rem; font-weight: 600; background: #131c2e; color: #cbd5e1; border: 1px solid #26354d; }
+.lumo-v3-mod-pill-active { background: linear-gradient(135deg, #0d9488, #059669); color: #ffffff; border-color: #10b981; }
+.lumo-v3-task-pill { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; padding: 4px 10px; border-radius: 8px; font-size: 0.73rem; font-weight: 600; background: #0f172a; color: #94a3b8; border: 1px solid #1e293b; }
+.lumo-v3-task-pill-active { background: rgba(13, 148, 136, 0.22); color: #5eead4; border-color: #0d9488; }
+.lumo-v3-model-select { padding: 5px 10px; border-radius: 8px; font-size: 0.75rem; font-weight: 700; background: #0f172a; color: #38bdf8; border: 1px solid #0284c7; }
+.lumo-v3-btn-teal { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 16px; border-radius: 9999px; font-size: 0.82rem; font-weight: 700; background: linear-gradient(135deg, #0d9488, #059669); color: #ffffff; border: 1px solid #10b981; }
+.lumo-v3-ring-box { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 14px; background: rgba(13, 148, 136, 0.12); border: 1px solid rgba(20, 184, 166, 0.45); margin-bottom: 10px; animation: lumoFadeSlideUp 0.25s ease-out; }
+.lumo-v3-spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid rgba(20, 184, 166, 0.25); border-top-color: #14b8a6; border-right-color: #38bdf8; animation: lumoSpinRing 0.85s linear infinite; flex-shrink: 0; }
+.lumo-v3-msg-user { background: linear-gradient(135deg, #0f766e, #047857); border: 1px solid #14b8a6; color: #ffffff; border-radius: 18px 18px 4px 18px; padding: 12px 16px; animation: lumoFadeSlideUp 0.2s ease-out; }
+.lumo-v3-msg-ai { background: rgba(15, 23, 42, 0.92); border: 1px solid #1e293b; color: #f1f5f9; border-radius: 18px 18px 18px 4px; padding: 14px 16px; animation: lumoFadeSlideUp 0.25s ease-out; }
+.lumo-v3-composer { background: rgba(11, 17, 30, 0.96); border-top: 1px solid #1e293b; padding: 10px 12px; }
+.lumo-v3-composer-bar { display: flex; align-items: center; gap: 8px; background: #0f172a; border: 1px solid #334155; border-radius: 9999px; padding: 5px 8px; }

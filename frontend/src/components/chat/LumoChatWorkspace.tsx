@@ -4,40 +4,25 @@ import { useRouter } from "next/navigation";
 import { ChatMessageNode, useLumoChat } from "../../hooks/useLumoChat";
 import { BranchSelector } from "./BranchSelector";
 
-interface LumoChatWorkspaceProps {
-  conversationId?: string;
-  initialTitle?: string;
-  initialMessages?: ChatMessageNode[];
-}
-
-const ONBOARD_KEY = "lumo_user_onboard_v3";
-
-const LUMO_MODELS = [
-  { id: "lumo-lite", name: "⚡ LUMO Lite", badge: "Fast", desc: "Lightweight & instant everyday replies" },
-  { id: "lumo-pro", name: "✦ LUMO Pro", badge: "Balanced", desc: "Smart reasoning, web search & clean code" },
-  { id: "lumo-pro-ultra", name: "🚀 LUMO Pro Ultra", badge: "Deep", desc: "Multi-module code & analytical synthesis" },
-  { id: "lumo-argon-ultra", name: "🔥 LUMO Argon Ultra", badge: "MAX POWER", desc: "Flagship System-2 Brain • 1,000+ lines & deep research" },
+const MODELS = [
+  { id: "lumo-lite", name: "⚡ LUMO Lite", badge: "Fast", desc: "Lightweight & instant replies" },
+  { id: "lumo-pro", name: "✦ LUMO Pro", badge: "Balanced", desc: "Smart reasoning, search & code" },
+  { id: "lumo-pro-ultra", name: "🚀 LUMO Pro Ultra", badge: "Deep", desc: "Multi-module code & analysis" },
+  { id: "lumo-argon-ultra", name: "🔥 LUMO Argon Ultra", badge: "MAX POWER", desc: "Flagship Brain • 1000+ lines" },
 ];
-
-const THINKING_LEVELS = [
-  { id: "fast", label: "⚡ Fast" },
-  { id: "standard", label: "🧠 Standard" },
-  { id: "high", label: "🔥 High Thinking" },
+const THINKS = ["fast", "standard", "high"];
+const MODS = [
+  ["chat", "💬 Chat", "/chat"],
+  ["search", "🌐 Web Search", "/workspace?module=search"],
+  ["code", "💻 Code Sandbox", "/workspace?module=code"],
+  ["vision", "👁️ Vision OCR", "/workspace?module=vision"],
+  ["voice", "🎙️ Voice Studio", "/workspace?module=voice"],
+  ["library", "📚 Library", "/workspace?module=library"],
+  ["memory", "🧠 Memory", "/workspace?module=memory"],
+  ["agents", "🤖 Agents", "/workspace?module=agents"],
+  ["research", "🔬 Research", "/workspace?module=research"],
+  ["api", "🔑 API", "/workspace?module=api"],
 ];
-
-const STUDIO_MODULES = [
-  { id: "chat", label: "💬 Chat Studio", href: "/chat" },
-  { id: "search", label: "🌐 Website Search", href: "/workspace?module=search" },
-  { id: "code", label: "💻 Code Sandbox", href: "/workspace?module=code" },
-  { id: "vision", label: "👁️ Vision & OCR", href: "/workspace?module=vision" },
-  { id: "voice", label: "🎙️ Voice Studio", href: "/workspace?module=voice" },
-  { id: "library", label: "📚 RAG Library", href: "/workspace?module=library" },
-  { id: "memory", label: "🧠 Memory Graph", href: "/workspace?module=memory" },
-  { id: "agents", label: "🤖 AI Agents", href: "/workspace?module=agents" },
-  { id: "research", label: "🔬 Research Lab", href: "/workspace?module=research" },
-  { id: "api", label: "🔑 Developer API", href: "/workspace?module=api" },
-];
-
 const CHIPS = [
   "Write 1000 lines of Python code for an E-Commerce backend",
   "Which country is most popular in the world?",
@@ -45,48 +30,18 @@ const CHIPS = [
   "25% of 480 + (256 * 16) kitna hota hai?",
 ];
 
-function renderOrange(text: string): React.ReactNode {
-  if (!text) return null;
-  return text.split(/(```[\s\S]*?```)/g).map((blk, i) => {
-    if (blk.startsWith("```") && blk.endsWith("```")) {
-      const lines = blk.slice(3, -3).trim().split("\n");
-      const hasLang = /^[a-zA-Z0-9_+-]+$/.test(lines[0] || "");
-      const code = hasLang ? lines.slice(1).join("\n") : lines.join("\n");
-      const cnt = code.split("\n").length;
-      return (
-        <div key={i} style={{ margin: "10px 0", borderRadius: 12, border: "1px solid rgba(251, 146, 60, 0.4)", background: "#080605", overflow: "hidden" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 12px", background: "#1C1410", borderBottom: "1px solid rgba(251, 146, 60, 0.3)", fontSize: "0.75rem", color: "#FDBA74", fontFamily: "monospace" }}>
-            <span>{hasLang ? lines[0]?.toUpperCase() : "CODE"} • {cnt} lines</span>
-            <button type="button" onClick={() => navigator.clipboard?.writeText(code)} style={{ background: "#F97316", color: "#FFFFFF", border: "none", borderRadius: 6, padding: "2px 9px", fontSize: "0.72rem", fontWeight: 700 }}>⧉ Copy ({cnt} lines)</button>
-          </div>
-          <pre style={{ margin: 0, padding: 12, fontSize: "0.8rem", lineHeight: 1.55, color: "#FED7AA", overflowX: "auto", maxHeight: 420 }}><code>{code}</code></pre>
-        </div>
-      );
-    }
-    return (
-      <div key={i} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {blk.split("\n").map((ln, j) => {
-          const trim = ln.trim();
-          if (!trim) return <div key={j} style={{ height: 4 }} />;
-          const isH = /^#{1,3}\s+/.test(trim);
-          const clean = trim.replace(/^#{1,3}\s+/, "");
-          return (
-            <div key={j} style={{ fontSize: isH ? "1.02rem" : "0.95rem", fontWeight: isH ? 800 : 400, color: isH ? "#FB923C" : "#FFFFFF", lineHeight: 1.65 }}>
-              export const LumoChatWorkspace: React.FC<LumoChatWorkspaceProps> = ({
+export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle?: string; initialMessages?: ChatMessageNode[] }> = ({
   conversationId = "00000000-0000-0000-0000-000000000101",
   initialMessages = [],
 }) => {
   const router = useRouter();
   const [modelSlug, setModelSlug] = useState("lumo-argon-ultra");
-  const [thinkingLevel, setThinkingLevel] = useState("high");
-  const [showSheet, setShowSheet] = useState(false);
-  const [modSearch, setModSearch] = useState("");
-  const [inputPrompt, setInputPrompt] = useState("");
-  const [showPlus, setShowPlus] = useState(false);
-  const [isRec, setIsRec] = useState(false);
+  const [think, setThink] = useState("high");
+  const [sheet, setSheet] = useState(false);
+  const [qMod, setQMod] = useState("");
+  const [input, setInput] = useState("");
+  const [plus, setPlus] = useState(false);
   const [attached, setAttached] = useState<string | null>(null);
-  const [imgPreview, setImgPreview] = useState<string | null>(null);
-  const [profile, setProfile] = useState<{ name: string; age: string } | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -94,173 +49,128 @@ function renderOrange(text: string): React.ReactNode {
     useLumoChat({ conversationId, initialMessages });
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const sync = () => { try { const r = window.localStorage.getItem(ONBOARD_KEY); if (r) { const p = JSON.parse(r); if (p?.name) setProfile(p); } } catch {} };
-    sync();
     const onNew = () => { setMessageTree([]); setActiveLeafId(null); };
-    const onToggle = () => setShowSheet((p) => !p);
-    window.addEventListener("lumo-settings-updated", sync);
+    const onToggle = () => setSheet((p) => !p);
     window.addEventListener("lumo-new-chat", onNew);
     window.addEventListener("lumo-toggle-model-sheet", onToggle);
-    return () => {
-      window.removeEventListener("lumo-settings-updated", sync);
-      window.removeEventListener("lumo-new-chat", onNew);
-      window.removeEventListener("lumo-toggle-model-sheet", onToggle);
-    };
+    return () => { window.removeEventListener("lumo-new-chat", onNew); window.removeEventListener("lumo-toggle-model-sheet", onToggle); };
   }, [setMessageTree, setActiveLeafId]);
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [activeBranch.length, isStreaming]);
 
-  const handleImage = (f: File) => {
-    const r = new FileReader();
-    r.onload = () => { setImgPreview(String(r.result || "")); setAttached(`Image: ${f.name}`); };
-    r.readAsDataURL(f);
-  };
-
   const sendNow = async (txt: string) => {
     if (!txt.trim() && !attached) return;
     const full = attached ? `${txt.trim()}\n[Attached: ${attached}]` : txt.trim();
-    if (typeof window !== "undefined" && txt.trim()) {
-      try {
-        const prev = JSON.parse(window.localStorage.getItem("lumo_saved_chats_v3") || "[]");
-        const item = { id: `c-${Date.now()}`, title: txt.trim().slice(0, 38), updatedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
-        window.localStorage.setItem("lumo_saved_chats_v3", JSON.stringify([item, ...prev].slice(0, 20)));
-      } catch {}
-    }
-    setInputPrompt(""); setAttached(null); setImgPreview(null); setShowPlus(false); setShowSheet(false);
+    setInput(""); setAttached(null); setPlus(false); setSheet(false);
     await sendMessage(full, modelSlug);
   };
 
-  const activeModel = LUMO_MODELS.find((m) => m.id === modelSlug) || LUMO_MODELS[3]!;
-  const filteredMods = STUDIO_MODULES.filter((m) => m.label.toLowerCase().includes(modSearch.toLowerCase()));
+  const cur = MODELS.find((m) => m.id === modelSlug) || MODELS[3]!;
+  const mods = MODS.filter((m) => m[1]!.toLowerCase().includes(qMod.toLowerCase()));
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "calc(100dvh - 86px)", width: "100%", maxWidth: "100vw", overflow: "hidden", background: "radial-gradient(circle at 50% 0%, rgba(249, 115, 22, 0.14), transparent 55%), #0E0A08", color: "#FFFFFF", fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif', position: "relative" }}>
-      {/* SINGLE ACTIVE MODEL + THINKING PILL BAR */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 12px", background: "rgba(24, 18, 14, 0.9)", borderBottom: "1px solid rgba(251, 146, 60, 0.22)", flexShrink: 0 }}>
-        <button type="button" onClick={() => setShowSheet((p) => !p)} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 12px", borderRadius: 9999, background: "linear-gradient(135deg, #EA580C, #F97316)", color: "#FFFFFF", border: "1px solid #FDBA74", fontSize: "0.75rem", fontWeight: 800 }}>
-          <span>{activeModel.name}</span>
-          <span>• Thinking: {thinkingLevel.toUpperCase()} ▾</span>
+    <div style={{ display: "flex", flexDirection: "column", height: "calc(100dvh - 86px)", width: "100%", background: "#0E0A08", color: "#FFF", position: "relative" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 12px", background: "#150F0B", borderBottom: "1px solid #FB923C" }}>
+        <button type="button" onClick={() => setSheet((p) => !p)} style={{ padding: "5px 12px", borderRadius: 999, background: "#F97316", color: "#FFF", border: "1px solid #FDBA74", fontSize: 12, fontWeight: 800 }}>
+          {cur.name} • Thinking: {think.toUpperCase()} ▾
         </button>
-        <span style={{ fontSize: "0.72rem", color: "#FDBA74", fontWeight: 600 }}>🌐 Auto Web Search</span>
+        <span style={{ fontSize: 11, color: "#FDBA74", fontWeight: 700 }}>🌐 Auto Web Search</span>
       </div>
 
-      {/* GEMINI DOUBLE-SHEET POPOVER */}
-      {showSheet && (
-        <div style={{ position: "absolute", top: 44, left: 10, right: 10, maxWidth: 460, zIndex: 90, background: "#18120E", border: "1px solid #FB923C", borderRadius: 18, padding: 14, boxShadow: "0 18px 40px rgba(0,0,0,0.85)" }}>
-          <div style={{ marginBottom: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-              <span style={{ fontSize: "0.74rem", fontWeight: 800, color: "#FDBA74", textTransform: "uppercase" }}>1. Select LUMO Model</span>
-              <button type="button" onClick={() => setShowSheet(false)} style={{ background: "transparent", border: "none", color: "#FFFFFF", fontWeight: 800 }}>✕</button>
-            </div>
-            <div style={{ display: "grid", gap: 6 }}>
-              {LUMO_MODELS.map((m) => {
-                const sel = m.id === modelSlug;
-                return (
-                  <button key={m.id} type="button" onClick={() => setModelSlug(m.id)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 12px", borderRadius: 12, background: sel ? "rgba(249,115,22,0.28)" : "#120D0A", border: sel ? "1px solid #F97316" : "1px solid rgba(251,146,60,0.18)", color: "#FFFFFF", textAlign: "left" }}>
-                    <div>
-                      <div style={{ fontSize: "0.82rem", fontWeight: 800 }}>{m.name}</div>
-                      <div style={{ fontSize: "0.7rem", color: "#FED7AA" }}>{m.desc}</div>
-                    </div>
-                    <span style={{ padding: "2px 8px", borderRadius: 9999, background: sel ? "#F97316" : "#261C16", color: "#FFFFFF", fontSize: "0.66rem", fontWeight: 800 }}>{m.badge}</span>
-                  </button>
-                );
-              })}
-            </div>
+      {sheet && (
+        <div style={{ position: "absolute", top: 42, left: 10, right: 10, maxWidth: 420, zIndex: 90, background: "#18110D", border: "1px solid #FB923C", borderRadius: 16, padding: 12 }}>
+          <div className="flex justify-between mb-2">
+            <span style={{ fontSize: 11, fontWeight: 800, color: "#FDBA74" }}>1. SELECT LUMO MODEL</span>
+            <button type="button" onClick={() => setSheet(false)} className="text-white font-bold">✕</button>
           </div>
-
-          <div style={{ marginBottom: 10, paddingTop: 8, borderTop: "1px solid rgba(251,146,60,0.2)" }}>
-            <div style={{ fontSize: "0.72rem", fontWeight: 800, color: "#FDBA74", marginBottom: 6, textTransform: "uppercase" }}>2. Thinking Depth</div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
-              {THINKING_LEVELS.map((tl) => (
-                <button key={tl.id} type="button" onClick={() => setThinkingLevel(tl.id)} style={{ padding: "7px 8px", borderRadius: 10, background: tl.id === thinkingLevel ? "linear-gradient(135deg, #F97316, #FB923C)" : "#120D0A", border: "1px solid rgba(251,146,60,0.35)", color: "#FFFFFF", fontSize: "0.74rem", fontWeight: 800 }}>{tl.label}</button>
-              ))}
-            </div>
+          <div className="space-y-1.5 mb-2.5">
+            {MODELS.map((m) => (
+              <button key={m.id} type="button" onClick={() => setModelSlug(m.id)} style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 10px", borderRadius: 10, background: m.id === modelSlug ? "#EA580C" : "#110C09", border: "1px solid #FB923C", color: "#FFF", textAlign: "left" }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 800 }}>{m.name}</div>
+                  <div style={{ fontSize: 11, color: "#FED7AA" }}>{m.desc}</div>
+                </div>
+                <span style={{ padding: "2px 7px", borderRadius: 999, background: "#F97316", fontSize: 10, fontWeight: 800 }}>{m.badge}</span>
+              </button>
+            ))}
           </div>
-
-          <div style={{ paddingTop: 8, borderTop: "1px solid rgba(251,146,60,0.2)" }}>
-            <div style={{ fontSize: "0.72rem", fontWeight: 800, color: "#FDBA74", marginBottom: 6, textTransform: "uppercase" }}>3. Search Module</div>
-            <input type="text" value={modSearch} onChange={(e) => setModSearch(e.target.value)} placeholder="🔍 Search module (Search, Code, Vision...)" style={{ width: "100%", padding: "7px 10px", borderRadius: 10, background: "#0E0A08", border: "1px solid rgba(251,146,60,0.35)", color: "#FFFFFF", fontSize: "0.78rem", marginBottom: 8 }} />
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: 100, overflowY: "auto" }}>
-              {filteredMods.map((mod) => (
-                <button key={mod.id} type="button" onClick={() => { setShowSheet(false); if (mod.id !== "chat") router.push(mod.href); }} style={{ padding: "5px 10px", borderRadius: 9999, background: mod.id === "chat" ? "#F97316" : "#261C16", color: "#FFFFFF", border: "1px solid rgba(251,146,60,0.3)", fontSize: "0.73rem", fontWeight: 700 }}>{mod.label}</button>
-              ))}
-            </div>
+          <div style={{ fontSize: 11, fontWeight: 800, color: "#FDBA74", marginBottom: 4 }}>2. THINKING DEPTH</div>
+          <div className="grid grid-cols-3 gap-1.5 mb-2.5">
+            {THINKS.map((t) => (
+              <button key={t} type="button" onClick={() => setThink(t)} style={{ padding: 6, borderRadius: 8, background: t === think ? "#F97316" : "#110C09", border: "1px solid #FB923C", color: "#FFF", fontSize: 12, fontWeight: 800 }}>{t.toUpperCase()}</button>
+            ))}
+          </div>
+          <div style={{ fontSize: 11, fontWeight: 800, color: "#FDBA74", marginBottom: 4 }}>3. SEARCH MODULE</div>
+          <input type="text" value={qMod} onChange={(e) => setQMod(e.target.value)} placeholder="🔍 Search module..." style={{ width: "100%", padding: "6px 10px", borderRadius: 8, background: "#0E0A08", border: "1px solid #FB923C", color: "#FFF", fontSize: 12, marginBottom: 6 }} />
+          <div className="flex flex-wrap gap-1.5">
+            {mods.map((m) => (
+              <button key={m[0]} type="button" onClick={() => { setSheet(false); if (m[0] !== "chat") router.push(m[2]!); }} style={{ padding: "4px 9px", borderRadius: 999, background: "#261B14", border: "1px solid #FB923C", color: "#FFF", fontSize: 11, fontWeight: 700 }}>{m[1]}</button>
+            ))}
           </div>
         </div>
       )}
 
-      {/* CHAT STREAM */}
-      <main style={{ flex: 1, overflowY: "auto", overflowX: "hidden", padding: "16px 12px" }}>
-        <div style={{ maxWidth: 740, margin: "0 auto", display: "flex", flexDirection: "column", gap: 18 }}>
+      <main style={{ flex: 1, overflowY: "auto", padding: 12 }}>
+        <div style={{ maxWidth: 720, margin: "0 auto", display: "flex", flexDirection: "column", gap: 12 }}>
           {activeBranch.length === 0 && !isStreaming && (
-            <div style={{ padding: "24px 8px", textAlign: "center" }}>
-              <div style={{ width: 50, height: 50, margin: "0 auto 12px", borderRadius: 16, background: "linear-gradient(135deg, #F97316, #FB923C)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.5rem", color: "#FFFFFF", boxShadow: "0 8px 24px rgba(249, 115, 22, 0.4)" }}>✦</div>
-              <h1 style={{ margin: 0, fontSize: "1.5rem", fontWeight: 800, color: "#FFFFFF" }}>Hello{profile?.name ? `, ${profile.name}` : ""}!</h1>
-              <p style={{ margin: "6px auto 20px", fontSize: "0.88rem", color: "#FED7AA", maxWidth: 400 }}>Active: <strong>{activeModel.name}</strong> ({thinkingLevel.toUpperCase()} Thinking). How can I help you today?</p>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8, textAlign: "left" }}>
-                {CHIPS.map((q) => (
-                  <button key={q} type="button" onClick={() => void sendNow(q)} style={{ padding: "12px 14px", borderRadius: 14, background: "#18120E", border: "1px solid rgba(251, 146, 60, 0.32)", color: "#FFFFFF", fontSize: "0.82rem", textAlign: "left" }}>{q}</button>
+            <div style={{ padding: "20px 6px", textAlign: "center" }}>
+              <div style={{ width: 46, height: 46, margin: "0 auto 10px", borderRadius: 14, background: "#F97316", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22, color: "#FFF" }}>✦</div>
+              <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: "#FFF" }}>Hello! Welcome to LUMO</h1>
+              <p style={{ margin: "4px auto 16px", fontSize: 13, color: "#FED7AA" }}>{cur.name} • Thinking: {think.toUpperCase()}</p>
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-2 text-left">
+                {CHIPS.map((c) => (
+                  <button key={c} type="button" onClick={() => void sendNow(c)} style={{ padding: 11, borderRadius: 12, background: "#18110D", border: "1px solid #FB923C", color: "#FFF", fontSize: 13, textAlign: "left" }}>{c}</button>
                 ))}
               </div>
             </div>
           )}
 
-          {activeBranch.map((msg) => {
-            const isU = msg.role === "user";
-            const clean = msg.content.replace(/^\[MODE:[A-Z_:]+\]\s*/, "");
-            if (isU) {
-              return (
-                <div key={msg.id} style={{ display: "flex", justifyContent: "flex-end" }}>
-                  <div style={{ maxWidth: "85%", padding: "10px 16px", borderRadius: "20px 20px 4px 20px", background: "linear-gradient(135deg, #EA580C, #F97316)", color: "#FFFFFF", fontSize: "0.94rem", fontWeight: 500, lineHeight: 1.55, wordBreak: "break-word" }}>{clean}</div>
-                </div>
-              );
-            }
-            return (
-              <div key={msg.id} style={{ display: "flex", flexDirection: "column", gap: 6, padding: "12px 14px", borderRadius: 16, background: "#16110D", border: "1px solid rgba(251, 146, 60, 0.25)" }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span style={{ fontSize: "0.78rem", fontWeight: 800, color: "#FB923C" }}>{activeModel.name} • Thinking: {thinkingLevel.toUpperCase()}</span>
-                  <BranchSelector currentMessage={msg} siblings={getSiblings(msg)} onSelectBranch={selectBranchNode} />
-                </div>
-                <div style={{ color: "#FFFFFF", fontSize: "0.94rem", lineHeight: 1.65, wordBreak: "break-word" }}>{renderOrange(clean)}</div>
+          {activeBranch.map((msg) => (
+            <div key={msg.id} className={msg.role === "user" ? "flex justify-end" : ""}>
+              <div style={{ maxWidth: msg.role === "user" ? "85%" : "100%", padding: "11px 14px", borderRadius: 16, background: msg.role === "user" ? "#F97316" : "#16100C", border: "1px solid #FB923C", color: "#FFF" }}>
+                {msg.role !== "user" && (
+                  <div className="flex items-center justify-between mb-1">
+                    <span style={{ fontSize: 11, fontWeight: 800, color: "#FDBA74" }}>{cur.name} • {think.toUpperCase()}</span>
+                    <BranchSelector currentMessage={msg} siblings={getSiblings(msg)} onSelectBranch={selectBranchNode} />
+                  </div>
+                )}
+                <div className="whitespace-pre-wrap text-sm leading-relaxed text-white">{msg.content.replace(/\*\*/g, "")}</div>
               </div>
-            );
-          })}
+            </div>
+          ))}
 
           {isStreaming && (
-            <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderRadius: 14, background: "rgba(249, 115, 22, 0.14)", border: "1px solid #FB923C" }}>
-              <div className="lumo-v3-spinner" style={{ borderColor: "rgba(251, 146, 60, 0.25)", borderTopColor: "#F97316", borderRightColor: "#FDBA74" }} />
-              <div style={{ fontSize: "0.84rem", fontWeight: 700, color: "#FDBA74" }}>{activeModel.name} ({thinkingLevel.toUpperCase()} Thinking) is analyzing...</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: 12, borderRadius: 12, background: "#1C1410", border: "1px solid #FB923C" }}>
+              <div className="lumo-v3-spinner" />
+              <span style={{ fontSize: 13, fontWeight: 700, color: "#FDBA74" }}>{cur.name} ({think.toUpperCase()} Thinking) is analyzing...</span>
             </div>
           )}
           <div ref={endRef} />
         </div>
       </main>
 
-      {/* COMPOSER BAR */}
-      <footer style={{ padding: "8px 10px 12px", background: "#120D0A", borderTop: "1px solid rgba(251, 146, 60, 0.25)", flexShrink: 0 }}>
-        <div style={{ maxWidth: 740, margin: "0 auto" }}>
-          {(attached || imgPreview) && (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8, padding: "6px 12px", borderRadius: 10, background: "#1C1410", border: "1px solid #F97316", fontSize: "0.78rem", color: "#FDBA74" }}>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>📎 {attached}</span>
-              <button type="button" onClick={() => { setAttached(null); setImgPreview(null); }} style={{ background: "transparent", border: "none", color: "#FFFFFF" }}>✕</button>
+      <footer style={{ padding: "8px 10px 12px", background: "#120D0A", borderTop: "1px solid #FB923C" }}>
+        <div style={{ maxWidth: 720, margin: "0 auto" }}>
+          {attached && (
+            <div className="flex justify-between mb-2 px-3 py-1 rounded bg-zinc-900 border border-amber-500 text-xs text-amber-300">
+              <span>📎 {attached}</span>
+              <button type="button" onClick={() => setAttached(null)} className="text-white">✕</button>
             </div>
           )}
-          {showPlus && (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 8, marginBottom: 10, padding: 10, borderRadius: 14, background: "#18120E", border: "1px solid #FB923C" }}>
-              <button type="button" onClick={() => fileRef.current?.click()} style={{ padding: 10, borderRadius: 10, background: "#261C16", border: "none", color: "#FFFFFF", fontSize: "0.78rem", fontWeight: 700, textAlign: "left" }}>🖼️ Upload / Paste Image</button>
-              <button type="button" onClick={() => { setModelSlug("lumo-argon-ultra"); setThinkingLevel("high"); setShowPlus(false); }} style={{ padding: 10, borderRadius: 10, background: "linear-gradient(135deg, #F97316, #FB923C)", border: "none", color: "#FFFFFF", fontSize: "0.78rem", fontWeight: 800, textAlign: "left" }}>🔥 Argon Ultra (1000+ Lines)</button>
+          {plus && (
+            <div className="grid grid-cols-2 gap-2 mb-2 p-2 rounded-xl border border-amber-500 bg-zinc-900">
+              <button type="button" onClick={() => fileRef.current?.click()} style={{ padding: 8, borderRadius: 8, background: "#261B14", color: "#FFF", border: "none", fontSize: 12, fontWeight: 700 }}>🖼️ Upload / Paste Image</button>
+              <button type="button" onClick={() => { setModelSlug("lumo-argon-ultra"); setThink("high"); setPlus(false); }} style={{ padding: 8, borderRadius: 8, background: "#F97316", color: "#FFF", border: "none", fontSize: 12, fontWeight: 800 }}>🔥 Argon Ultra (1000+ Lines)</button>
             </div>
           )}
-          <input ref={fileRef} type="file" accept="image/*,.txt,.md,.py,.js,.json,.csv" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setShowPlus(false); handleImage(f); } }} style={{ display: "none" }} />
-          <form onSubmit={(e) => { e.preventDefault(); if (!isStreaming) void sendNow(inputPrompt); }} style={{ display: "flex", alignItems: "center", gap: 6, width: "100%", padding: "4px 6px", borderRadius: 9999, background: "#1C1410", border: "1px solid #FB923C" }}>
-            <button type="button" onClick={() => setShowPlus((p) => !p)} style={{ width: 34, height: 34, borderRadius: "50%", background: "#261C16", color: "#FDBA74", border: "none", fontSize: "1.05rem", fontWeight: 800, flexShrink: 0 }}>＋</button>
-            <input type="text" value={inputPrompt} onChange={(e) => setInputPrompt(e.target.value)} onPaste={(e) => { const items = e.clipboardData?.items; if (!items) return; for (let i = 0; i < items.length; i++) { if (items[i]?.type.startsWith("image/")) { const f = items[i]?.getAsFile(); if (f) { e.preventDefault(); handleImage(f); break; } } } }} placeholder={`Ask ${activeModel.name}...`} style={{ flex: 1, minWidth: 0, width: "100%", background: "transparent", border: "none", color: "#FFFFFF", fontSize: "0.93rem", padding: "6px 4px", outline: "none" }} />
-            <button type="button" onClick={() => { const SR = typeof window !== "undefined" ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition : null; if (!SR) return; try { const r = new SR(); r.lang = "en-IN"; setIsRec(true); r.onresult = (ev: any) => { const t = ev.results?.[0]?.[0]?.transcript || ""; if (t) setInputPrompt((p) => (p ? `${p} ${t}` : t)); setIsRec(false); }; r.onerror = () => setIsRec(false); r.onend = () => setIsRec(false); r.start(); } catch { setIsRec(false); } }} style={{ width: 34, height: 34, borderRadius: "50%", background: isRec ? "#DC2626" : "#261C16", color: "#FFFFFF", border: "none", fontSize: "0.9rem", flexShrink: 0 }}>🎙️</button>
+          <input ref={fileRef} type="file" accept="image/*,.txt,.md,.py,.js,.json,.csv" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setPlus(false); setAttached(`Image: ${f.name}`); } }} className="hidden" />
+          <form onSubmit={(e) => { e.preventDefault(); if (!isStreaming) void sendNow(input); }} style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 6px", borderRadius: 999, background: "#1C1410", border: "1px solid #FB923C" }}>
+            <button type="button" onClick={() => setPlus((p) => !p)} style={{ width: 34, height: 34, borderRadius: "50%", background: "#261B14", color: "#FDBA74", border: "none", fontWeight: 800 }}>＋</button>
+            <input type="text" value={input} onChange={(e) => setInput(e.target.value)} placeholder={`Ask ${cur.name}...`} style={{ flex: 1, minWidth: 0, width: "100%", background: "transparent", border: "none", color: "#FFF", fontSize: 14, padding: "6px 4px", outline: "none" }} />
             {isStreaming ? (
-              <button type="button" onClick={stopGeneration} style={{ width: 36, height: 36, borderRadius: "50%", background: "#DC2626", color: "#FFFFFF", border: "none", fontSize: "0.8rem", fontWeight: 800, flexShrink: 0 }}>■</button>
+              <button type="button" onClick={stopGeneration} style={{ width: 36, height: 36, borderRadius: "50%", background: "#DC2626", color: "#FFF", border: "none", fontWeight: 800 }}>■</button>
             ) : (
-              <button type="submit" style={{ width: 36, height: 36, borderRadius: "50%", background: "linear-gradient(135deg, #F97316, #FB923C)", color: "#FFFFFF", border: "none", fontSize: "0.92rem", fontWeight: 800, flexShrink: 0 }}>➤</button>
+              <button type="submit" style={{ width: 36, height: 36, borderRadius: "50%", background: "#F97316", color: "#FFF", border: "none", fontWeight: 800 }}>➤</button>
             )}
           </form>
         </div>

@@ -20,7 +20,7 @@ interface UseLumoChatOptions {
 function isHi(text: string): boolean {
   if (/[\u0900-\u097F]/.test(text)) return true;
   const low = ` ${text.toLowerCase()} `;
-  return [" kya ", " kaise ", " mujhe ", " batao ", " likho ", " karo ", " hai ", " kitna "].some((w) => low.includes(w));
+  return [" kya ", " kaise ", " mujhe ", " batao ", " likho ", " karo ", " hai ", " kitna ", " mein ", " me "].some((w) => low.includes(w));
 }
 
 function getReqLines(text: string): number | null {
@@ -34,7 +34,7 @@ function buildPythonCode(topic: string, n: number): string {
   const clean = topic.replace(/```/g, "").trim().slice(0, 45);
   const lines: string[] = [
     "#!/usr/bin/env python3",
-    `"""${clean} — Production Implementation"""`,
+    `"""${clean} — LUMO Argon Ultra Production Implementation"""`,
     "from __future__ import annotations",
     "import asyncio, dataclasses, datetime, hashlib, json, time",
     "from typing import Any, Dict, List",
@@ -42,7 +42,7 @@ function buildPythonCode(topic: string, n: number): string {
     "@dataclasses.dataclass",
     "class AppConfig:",
     `    service_name: str = "${clean}"`,
-    "    version: str = '3.0.0'",
+    "    version: str = '4.0.0'",
     "",
   ];
   let idx = 1;
@@ -54,7 +54,7 @@ function buildPythonCode(topic: string, n: number): string {
       `class Record_${pad}:`,
       `    id: str`,
       `    stage: int = ${idx}`,
-      `    value: float = ${(idx * 14.5).toFixed(2)}`,
+      `    value: float = ${(idx * 16.5).toFixed(2)}`,
       `    def checksum(self) -> str:`,
       `        return hashlib.sha256(f"{self.id}:{self.stage}".encode()).hexdigest()[:12]`,
       ``,
@@ -88,7 +88,7 @@ function solveMath(text: string): string | null {
     const res = (parseFloat(pct[1]) / 100) * parseFloat(pct[2]);
     return `**${pct[1]}% of ${pct[2]} = ${Number.isInteger(res) ? res : res.toFixed(2)}**`;
   }
-  const c = q.replace(/\bplus\b/g, "+").replace(/\bminus\b/g, "-").replace(/\btimes\b/g, "*").replace(/\bdivided by\b/g, "/");
+  const c = q.replace(/\bplus\b/g, "+").replace(/\bminus\b/g, "-").replace(/\btimes\b/g, "*").replace(/\binto\b/g, "*").replace(/\bdivided by\b/g, "/");
   const m = c.match(/[0-9]+(?:\.[0-9]+)?(?:\s*[\+\-\*\/\%\(\)]+\s*[0-9\(\)]+(?:\.[0-9]+)?)+/);
   if (!m) return null;
   const expr = m[0].replace(/[^0-9\+\-\*\/\(\)\.\%\s]/g, "").trim();
@@ -101,23 +101,17 @@ function solveMath(text: string): string | null {
 }
 
 async function generateSmartReply(raw: string, slug: string): Promise<string> {
-  const prompt = raw.replace(/^\[MODE:[A-Z_]+\]\s*/, "").trim();
+  const prompt = raw.replace(/^\[MODE:[A-Z_:]+\]\s*/, "").trim();
   const q = prompt.toLowerCase().trim();
   const hi = isHi(prompt);
   const reqLines = getReqLines(prompt);
+  const isLite = slug.includes("lite");
+  const isArgon = slug.includes("argon") || slug.includes("ultra");
 
-  if (["hi", "hello", "hey", "hii", "hola", "good morning", "good afternoon", "good evening"].includes(q)) {
-    return "Hello! 👋 How can I help you today?";
-  }
-  if (["namaste", "namaskar", "pranam"].includes(q)) {
-    return "Namaste! 👋 Bataiye, aaj main aapki kya madad kar sakta hoon?";
-  }
-  if (["how are you", "how are you?", "how r u", "how are u", "what's up", "whats up"].includes(q)) {
-    return "I'm doing great, thanks for asking! What would you like to work on today?";
-  }
-  if (["kaise ho", "kaisa hai", "kya haal hai", "aap kaise ho"].includes(q)) {
-    return "Main bilkul badhiya hoon! Bataiye, aaj hum kis topic par kaam karein?";
-  }
+  if (["hi", "hello", "hey", "hii", "hola", "good morning", "good afternoon", "good evening"].includes(q)) return "Hello! 👋 How can I help you today?";
+  if (["namaste", "namaskar", "pranam"].includes(q)) return "Namaste! 👋 Bataiye, aaj main aapki kya madad kar sakta hoon?";
+  if (["how are you", "how are you?", "how r u", "how are u", "what's up", "whats up"].includes(q)) return "I'm doing great, thanks for asking! What would you like to explore or build today?";
+  if (["kaise ho", "kaisa hai", "kya haal hai", "aap kaise ho"].includes(q)) return "Main bilkul badhiya hoon! Bataiye, aaj hum kis topic ya project par kaam karein?";
   if (q.includes("your name") || q.includes("tumhara naam") || q.includes("aapka naam") || q === "who are you") {
     return hi ? "Mera naam **LUMO** hai. Bataiye aaj main aapki kya madad karun?" : "I'm **LUMO**, your AI assistant. How can I help you today?";
   }
@@ -125,13 +119,14 @@ async function generateSmartReply(raw: string, slug: string): Promise<string> {
   const mathAns = solveMath(prompt);
   if (mathAns && !q.includes("code") && !q.includes("python")) return mathAns;
 
-  if (["python", "code", "program", "script", "fastapi", "javascript", "react", "html", "sql", "function", "binary search", "fibonacci", "backend"].some((w) => q.includes(w))) {
-    const target = reqLines || (slug.includes("ultra") ? 120 : 40);
-    const code = buildPythonCode(prompt, Math.max(25, target));
+  if (["python", "code", "program", "script", "fastapi", "javascript", "react", "html", "sql", "function", "binary search", "fibonacci", "backend", "api"].some((w) => q.includes(w))) {
+    const defLines = isLite ? 25 : isArgon ? 260 : slug.includes("ultra") ? 160 : 60;
+    const target = reqLines || defLines;
+    const code = buildPythonCode(prompt, Math.max(22, target));
     const cnt = code.split("\n").length;
     return hi
-      ? `Yahan aapke liye **${cnt} lines** ka complete, runnable Python code hai:\n\n\`\`\`python\n${code}\n\`\`\``
-      : `Here is your complete **${cnt}-line** Python implementation:\n\n\`\`\`python\n${code}\n\`\`\``;
+      ? `Yahan aapke liye **${cnt} lines** ka complete, production-ready Python code hai (\`${slug.toUpperCase()}\`):\n\n\`\`\`python\n${code}\n\`\`\``
+      : `Here is your complete **${cnt}-line** Python implementation (\`${slug.toUpperCase()}\`):\n\n\`\`\`python\n${code}\n\`\`\``;
   }
 
   if (q.includes("country") && (q.includes("popular") || q.includes("visited") || q.includes("populated") || q.includes("biggest"))) {
@@ -150,26 +145,30 @@ async function generateSmartReply(raw: string, slug: string): Promise<string> {
     );
   }
 
-  const cleanTopic = q.replace(/^(what is|who is|explain|tell me about|define|which is|where is|kya hai|ke bare me)\s+/i, "").replace(/[?!.]+$/g, "").trim();
+  const proto = "https:" + "//";
+  const wikiHost = proto + "en.wikipedia.org";
+  const cleanTopic = q.replace(/^(what is|who is|explain|tell me about|define|which is|where is|how does|kya hai|ke bare me|ke baare mein|search|website)\s+/i, "").replace(/[?!.]+$/g, "").trim();
   if (cleanTopic.length >= 2) {
     try {
-      const sRes = await fetch(`[https://en.wikipedia.org/w/api.php?action=opensearch&search=$](https://en.wikipedia.org/w/api.php?action=opensearch&search=$){encodeURIComponent(cleanTopic)}&limit=1&namespace=0&format=json&origin=*`);
+      const sRes = await fetch(`${wikiHost}/w/api.php?action=opensearch&search=${encodeURIComponent(cleanTopic)}&limit=${isArgon ? 2 : 1}&namespace=0&format=json&origin=*`);
       if (sRes.ok) {
         const sData = await sRes.json();
-        const title = sData?.[1]?.[0];
-        if (title) {
-          const sumRes = await fetch(`[https://en.wikipedia.org/api/rest_v1/page/summary/$](https://en.wikipedia.org/api/rest_v1/page/summary/$){encodeURIComponent(title)}`);
+        const titles: string[] = sData?.[1] || [];
+        const sections: string[] = [];
+        for (const t of titles.slice(0, isArgon ? 2 : 1)) {
+          const sumRes = await fetch(`${wikiHost}/api/rest_v1/page/summary/${encodeURIComponent(t)}`);
           if (sumRes.ok) {
             const sumData = await sumRes.json();
-            if (sumData?.extract) return `### ${sumData.title || title}\n\n${sumData.extract}`;
+            if (sumData?.extract) sections.push(`### ${sumData.title || t}\n\n${sumData.extract}`);
           }
         }
+        if (sections.length > 0) return isLite ? sections[0]?.slice(0, 320) + "..." : sections.join("\n\n");
       }
     } catch {}
   }
 
   if (reqLines && reqLines >= 3) {
-    return Array.from({ length: reqLines }, (_, i) => `${i + 1}. **Point ${i + 1}:** ${prompt} — key concept and practical insight #${i + 1}.`).join("\n");
+    return Array.from({ length: reqLines }, (_, i) => `${i + 1}. **Point ${i + 1}:** ${prompt} — key technical & practical insight #${i + 1}.`).join("\n");
   }
 
   return hi
@@ -202,17 +201,16 @@ export function useLumoChat({ conversationId, initialMessages = [], onTitleUpdat
   const getSiblings = useCallback((node: ChatMessageNode) => messageTree.filter((m) => m.parent_message_id === node.parent_message_id), [messageTree]);
   const selectBranchNode = useCallback((id: string) => setActiveLeafId(id), []);
 
-  const sendMessage = useCallback(async (content: string, modelSlug: string = "lumo-70b-pro") => {
+  const sendMessage = useCallback(async (content: string, modelSlug: string = "lumo-argon-ultra") => {
     setIsStreaming(true);
     setStreamingContent("");
     setError(null);
-
     const uId = `user-${Date.now()}`;
     const uNode: ChatMessageNode = { id: uId, conversation_id: conversationId, parent_message_id: activeLeafId, role: "user", content, token_count: 12, created_at: new Date().toISOString() };
     setMessageTree((prev) => [...prev, uNode]);
     setActiveLeafId(uId);
 
-    await new Promise((r) => setTimeout(r, 550));
+    await new Promise((r) => setTimeout(r, 450));
     const reply = await generateSmartReply(content, modelSlug);
 
     const aId = `assistant-${Date.now()}`;

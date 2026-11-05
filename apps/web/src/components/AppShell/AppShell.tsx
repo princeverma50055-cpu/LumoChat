@@ -2,9 +2,6 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Badge } from "@lumo/ui";
-import { BrandLogo } from "@/components/BrandLogo/BrandLogo";
-import { useSystemHealth } from "@/hooks/useSystemHealth";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
 import styles from "./AppShell.module.css";
@@ -22,10 +19,10 @@ const ALL_STUDIOS = [
   { label: "📚 LUMO RAG Library", href: "/workspace?module=library" },
   { label: "🧠 LUMO Memory & Graph", href: "/workspace?module=memory" },
   { label: "🤖 LUMO ReAct Agents", href: "/workspace?module=agents" },
-  { label: "🔬 Model Research Lab (GQA/DPO)", href: "/workspace?module=research" },
-  { label: "🔑 Developer API Portal (/v1/*)", href: "/workspace?module=api" },
-  { label: "💳 Billing & Razorpay Plans", href: "/workspace?module=billing" },
-  { label: "🛡️ Admin Operations Console", href: "/workspace?module=admin" },
+  { label: "🔬 Model Research Lab", href: "/workspace?module=research" },
+  { label: "🔑 Developer API (/v1/*)", href: "/workspace?module=api" },
+  { label: "💳 Billing & Plans", href: "/workspace?module=billing" },
+  { label: "🛡️ Admin Console", href: "/workspace?module=admin" },
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -33,50 +30,54 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const { health } = useSystemHealth();
+  const [showDownload, setShowDownload] = useState(true);
+  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const { user, logout } = useAuth();
   const { theme, setTheme } = useTheme();
 
-  const [savedChats, setSavedChats] = useState([{ id: "conv-1", title: "Active LUMO AI Chat", updatedAt: "Now" }]);
+  const [savedChats, setSavedChats] = useState([{ id: "conv-1", title: "Active LUMO Session", updatedAt: "Now" }]);
   const [userName, setUserName] = useState("Explorer");
   const [userAge, setUserAge] = useState("21");
-  const [defaultModel, setDefaultModel] = useState("lumo-ultra-405b");
-  const [replyLang, setReplyLang] = useState("Auto-Detect");
-  const [memoryOptIn, setMemoryOptIn] = useState(true);
-  const [citationsOptIn, setCitationsOptIn] = useState(true);
-  const [customPrompt, setCustomPrompt] = useState("");
+  const [defaultModel, setDefaultModel] = useState("lumo-argon-ultra");
   const [toast, setToast] = useState<string | null>(null);
 
   const isImmersive = pathname?.startsWith("/chat") || pathname?.startsWith("/workspace");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const onBefore = (e: Event) => { e.preventDefault(); setDeferredPrompt(e); };
+    window.addEventListener("beforeinstallprompt", onBefore);
+    return () => window.removeEventListener("beforeinstallprompt", onBefore);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
     try {
       const ob = window.localStorage.getItem(ONBOARD_KEY);
       if (ob) { const p = JSON.parse(ob); if (p.name) setUserName(p.name); if (p.age) setUserAge(p.age); }
-      const st = window.localStorage.getItem(SETTINGS_KEY);
-      if (st) {
-        const sp = JSON.parse(st);
-        if (sp.defaultModel) setDefaultModel(sp.defaultModel);
-        if (sp.replyLang) setReplyLang(sp.replyLang);
-        if (typeof sp.memoryOptIn === "boolean") setMemoryOptIn(sp.memoryOptIn);
-        if (typeof sp.citationsOptIn === "boolean") setCitationsOptIn(sp.citationsOptIn);
-        if (sp.customSystemPrompt) setCustomPrompt(sp.customSystemPrompt);
-      }
       const ch = window.localStorage.getItem(CHAT_HISTORY_KEY);
       if (ch) { const cp = JSON.parse(ch); if (Array.isArray(cp) && cp.length > 0) setSavedChats(cp); }
     } catch {}
   }, [sidebarOpen, pathname]);
 
-  const saveAllSettings = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(ONBOARD_KEY, JSON.stringify({ name: userName.trim() || "Explorer", age: userAge.trim() || "21" }));
-      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ defaultModel, replyLang, memoryOptIn, citationsOptIn, customSystemPrompt: customPrompt }));
-      window.dispatchEvent(new Event("lumo-settings-updated"));
+  const handleDownloadApp = async () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      setDeferredPrompt(null);
+      setShowDownload(false);
+      return;
     }
-    setToast("✓ Settings Saved!");
-    setTimeout(() => setToast(null), 2000);
+    if (typeof window !== "undefined") {
+      const appUrl = window.location.origin + "/chat";
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LUMO AI App</title><meta http-equiv="refresh" content="0;url=${appUrl}"></head><body style="background:#0E0A08;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><a href="${appUrl}" style="color:#FB923C;font-weight:bold;font-size:18px">Launching LUMO AI App...</a></body></html>`;
+      const blob = new Blob([html], { type: "text/html" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "LUMO-AI-App.html";
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
   };
 
   const startNewChat = () => {
@@ -92,165 +93,107 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   };
 
   return (
-    <div className={styles.shellWrapper}>
-      <header className={styles.header}>
-        <div className={styles.headerInner}>
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <button
-              type="button"
-              onClick={() => { setSidebarOpen((p) => !p); setSettingsOpen(false); }}
-              aria-label="Open History and Settings Menu"
-              style={{ display: "inline-flex", flexDirection: "column", justifyContent: "center", gap: "4px", width: 38, height: 38, padding: 8, borderRadius: 10, border: "1px solid #14b8a6", background: "rgba(13,148,136,0.18)" }}
-            >
-              <span style={{ width: "100%", height: 2, background: "#5eead4" }} />
-              <span style={{ width: "100%", height: 2, background: "#5eead4" }} />
-              <span style={{ width: "100%", height: 2, background: "#5eead4" }} />
+    <div className={styles.shellWrapper} style={{ background: "#0E0A08", color: "#FFFFFF" }}>
+      {showDownload && (
+        <div style={{ background: "linear-gradient(90deg, #EA580C, #F97316, #FB923C)", color: "#FFFFFF", padding: "6px 12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: "0.75rem", fontWeight: 700, zIndex: 110 }}>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>📲 Download LUMO AI App on your phone</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+            <button type="button" onClick={() => void handleDownloadApp()} style={{ background: "#FFFFFF", color: "#EA580C", border: "none", borderRadius: 9999, padding: "3px 10px", fontSize: "0.72rem", fontWeight: 800 }}>⬇ Download</button>
+            <button type="button" onClick={() => setShowDownload(false)} style={{ background: "rgba(0,0,0,0.22)", color: "#FFFFFF", border: "none", borderRadius: "50%", width: 22, height: 22, fontSize: "0.7rem" }}>✕</button>
+          </div>
+        </div>
+      )}
+
+      <header style={{ position: "sticky", top: 0, zIndex: 100, width: "100%", background: "#120D0A", borderBottom: "1px solid rgba(251, 146, 60, 0.25)" }}>
+        <div style={{ maxWidth: 1280, width: "100%", margin: "0 auto", padding: "8px 12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+            <button type="button" onClick={() => { setSidebarOpen((p) => !p); setSettingsOpen(false); }} style={{ display: "inline-flex", flexDirection: "column", justifyContent: "center", gap: 4, width: 36, height: 36, padding: 8, borderRadius: 10, border: "1px solid rgba(251, 146, 60, 0.45)", background: "rgba(249, 115, 22, 0.16)", flexShrink: 0 }}>
+              <span style={{ width: "100%", height: 2, background: "#FDBA74" }} />
+              <span style={{ width: "100%", height: 2, background: "#FDBA74" }} />
+              <span style={{ width: "100%", height: 2, background: "#FDBA74" }} />
             </button>
-            <BrandLogo showTagline={false} size="sm" />
+            <Link href="/chat" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 900, fontSize: "1.05rem", color: "#FFFFFF", flexShrink: 0 }}>
+              <span style={{ width: 26, height: 26, borderRadius: 8, background: "linear-gradient(135deg, #F97316, #FB923C)", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "0.85rem", color: "#FFFFFF" }}>✦</span>
+              <span>LUMO</span>
+            </Link>
+            <button type="button" onClick={() => { if (!pathname?.startsWith("/chat")) router.push("/chat"); if (typeof window !== "undefined") window.dispatchEvent(new Event("lumo-toggle-model-sheet")); }} style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "5px 11px", borderRadius: 9999, background: "rgba(249, 115, 22, 0.18)", border: "1px solid #FB923C", color: "#FFFFFF", fontSize: "0.74rem", fontWeight: 700, whiteSpace: "nowrap" }}>
+              🔥 Models &amp; Modules ▾
+            </button>
           </div>
-
-          <nav className={styles.desktopNav}>
-            <Link href="/" className={styles.navLink}>Overview</Link>
-            <Link href="/chat" className={styles.navLink}>💬 Chat</Link>
-            <Link href="/workspace?module=search" className={styles.navLink}>🔍 Search</Link>
-            <Link href="/workspace?module=code" className={styles.navLink}>💻 Code</Link>
-            <Link href="/workspace?module=vision" className={styles.navLink}>👁️ Vision</Link>
-            <Link href="/workspace?module=research" className={styles.navLink}>🔬 Research</Link>
-            <Link href="/workspace?module=billing" className={styles.navLink}>💳 Billing</Link>
-            <Link href="/workspace?module=admin" className={styles.navLink}>🛡️ Admin</Link>
-          </nav>
-
-          <div className={styles.actionsCluster}>
-            <span className={styles.desktopOnlyBadge}>
-              <Badge tone={health.overallStatus === "OPERATIONAL" ? "success" : "warning"}>{health.overallStatus}</Badge>
-            </span>
-            <button type="button" onClick={() => { setSidebarOpen(true); setSettingsOpen(true); }} className="lumo-v3-mod-pill">⚙️ Settings</button>
-            <Link href="/chat" className={styles.mobileChatQuickBtn}>💬 Chat</Link>
-          </div>
+          <button type="button" onClick={startNewChat} style={{ padding: "6px 12px", borderRadius: 9999, background: "linear-gradient(135deg, #F97316, #FB923C)", color: "#FFFFFF", border: "none", fontSize: "0.75rem", fontWeight: 800, flexShrink: 0 }}>＋ New</button>
         </div>
       </header>
 
       {sidebarOpen && (
-        <div style={{ position: "fixed", inset: 0, zIndex: 999, display: "flex", background: "rgba(2,6,23,0.75)" }} onClick={() => setSidebarOpen(false)}>
-          <aside style={{ width: 320, maxWidth: "88vw", height: "100dvh", background: "#090d16", borderRight: "1px solid #1e293b", display: "flex", flexDirection: "column", justifyContent: "space-between" }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ padding: "12px 14px", borderBottom: "1px solid #1e293b", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <span style={{ fontWeight: 800, color: "#14b8a6" }}>✦ LUMO AI • {userName} ({userAge}y)</span>
-              <button type="button" onClick={() => setSidebarOpen(false)} style={{ background: "#1e293b", border: "none", color: "#fff", borderRadius: 6, padding: "3px 8px" }}>✕</button>
+        <div style={{ position: "fixed", inset: 0, zIndex: 999, display: "flex", background: "rgba(0,0,0,0.75)" }} onClick={() => setSidebarOpen(false)}>
+          <aside style={{ width: 320, maxWidth: "88vw", height: "100dvh", background: "#120D0A", borderRight: "1px solid rgba(251, 146, 60, 0.3)", display: "flex", flexDirection: "column", justifyContent: "space-between" }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ padding: "12px 14px", borderBottom: "1px solid rgba(251, 146, 60, 0.25)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <span style={{ fontWeight: 800, color: "#FB923C" }}>✦ LUMO • {userName} ({userAge}y)</span>
+              <button type="button" onClick={() => setSidebarOpen(false)} style={{ background: "#261C16", border: "none", color: "#FFFFFF", borderRadius: 6, padding: "3px 8px" }}>✕</button>
             </div>
-
             <div style={{ flex: 1, overflowY: "auto", padding: "12px 14px" }}>
               {!settingsOpen ? (
                 <div className="space-y-4">
-                  <button type="button" onClick={startNewChat} className="lumo-v3-btn-teal" style={{ width: "100%" }}>＋ Start New Chat</button>
-
+                  <button type="button" onClick={startNewChat} style={{ width: "100%", padding: "9px 14px", borderRadius: 9999, background: "linear-gradient(135deg, #F97316, #FB923C)", color: "#FFFFFF", border: "none", fontWeight: 800, fontSize: "0.82rem" }}>＋ Start New Chat</button>
                   <div>
-                    <div className="text-xs font-bold uppercase text-zinc-400 mb-2">🕒 Recent Chat History ({savedChats.length})</div>
+                    <div style={{ fontSize: "0.72rem", fontWeight: 800, color: "#FDBA74", marginBottom: 6, textTransform: "uppercase" }}>🕒 Recent Chat History ({savedChats.length})</div>
                     <div className="space-y-1.5">
                       {savedChats.map((c) => (
-                        <button key={c.id} type="button" onClick={() => { setSidebarOpen(false); router.push("/chat"); }} className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-left text-xs text-zinc-200 flex items-center justify-between">
+                        <button key={c.id} type="button" onClick={() => { setSidebarOpen(false); router.push("/chat"); }} style={{ width: "100%", padding: "8px 10px", borderRadius: 10, background: "#1C1410", border: "1px solid rgba(251, 146, 60, 0.22)", color: "#FFFFFF", fontSize: "0.78rem", display: "flex", alignItems: "center", justifyContent: "space-between", textAlign: "left" }}>
                           <span className="truncate">💬 {c.title}</span>
-                          <span className="text-[10px] text-zinc-500">{c.updatedAt}</span>
+                          <span style={{ fontSize: "0.66rem", color: "#FDBA74" }}>{c.updatedAt}</span>
                         </button>
                       ))}
                     </div>
                   </div>
-
                   <div>
-                    <div className="text-xs font-bold uppercase text-zinc-400 mb-2">🚀 All 12 Repo Studios &amp; Pages</div>
+                    <div style={{ fontSize: "0.72rem", fontWeight: 800, color: "#FDBA74", marginBottom: 6, textTransform: "uppercase" }}>🚀 All LUMO Studios</div>
                     <div className="space-y-1">
                       {ALL_STUDIOS.map((s) => (
-                        <Link key={s.href} href={s.href} onClick={() => setSidebarOpen(false)} className="block rounded-lg px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-900">
-                          {s.label}
-                        </Link>
+                        <Link key={s.href} href={s.href} onClick={() => setSidebarOpen(false)} style={{ display: "block", padding: "7px 10px", borderRadius: 8, fontSize: "0.8rem", color: "#FFFFFF" }}>{s.label}</Link>
                       ))}
                     </div>
                   </div>
-
-                  <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-zinc-800">
-                    <Link href="/profile" onClick={() => setSidebarOpen(false)} className="lumo-v3-task-pill">👤 My Profile</Link>
-                    <Link href="/settings" onClick={() => setSidebarOpen(false)} className="lumo-v3-task-pill">⚙️ Full Settings</Link>
-                    <Link href="/login" onClick={() => setSidebarOpen(false)} className="lumo-v3-task-pill">🔐 Sign In</Link>
-                    <Link href="/register" onClick={() => setSidebarOpen(false)} className="lumo-v3-task-pill">✨ Register</Link>
+                  <div className="grid grid-cols-2 gap-1.5 pt-2" style={{ borderTop: "1px solid rgba(251,146,60,0.2)" }}>
+                    <Link href="/profile" onClick={() => setSidebarOpen(false)} style={{ padding: "6px 10px", borderRadius: 8, background: "#1C1410", color: "#FDBA74", fontSize: "0.75rem", fontWeight: 700 }}>👤 My Profile</Link>
+                    <Link href="/settings" onClick={() => setSidebarOpen(false)} style={{ padding: "6px 10px", borderRadius: 8, background: "#1C1410", color: "#FDBA74", fontSize: "0.75rem", fontWeight: 700 }}>⚙️ Full Settings</Link>
+                    <Link href="/login" onClick={() => setSidebarOpen(false)} style={{ padding: "6px 10px", borderRadius: 8, background: "#1C1410", color: "#FFFFFF", fontSize: "0.75rem", fontWeight: 700 }}>🔐 Sign In</Link>
+                    <Link href="/register" onClick={() => setSidebarOpen(false)} style={{ padding: "6px 10px", borderRadius: 8, background: "#1C1410", color: "#FFFFFF", fontSize: "0.75rem", fontWeight: 700 }}>✨ Register</Link>
                   </div>
                 </div>
               ) : (
-                <form onSubmit={saveAllSettings} className="space-y-3">
+                <form onSubmit={(e) => { e.preventDefault(); window.localStorage.setItem(ONBOARD_KEY, JSON.stringify({ name: userName.trim() || "Explorer", age: userAge.trim() || "21" })); window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ defaultModel })); window.dispatchEvent(new Event("lumo-settings-updated")); setToast("✓ Saved!"); setTimeout(() => setToast(null), 2000); }} className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold text-emerald-400">⚙️ Complete Settings</span>
-                    <button type="button" onClick={() => setSettingsOpen(false)} className="lumo-v3-task-pill lumo-v3-task-pill-active">← History</button>
+                    <span style={{ fontSize: "0.9rem", fontWeight: 800, color: "#FB923C" }}>⚙️ All LUMO Settings</span>
+                    <button type="button" onClick={() => setSettingsOpen(false)} style={{ padding: "4px 10px", borderRadius: 8, background: "#261C16", color: "#FDBA74", border: "none", fontSize: "0.74rem" }}>← Back</button>
                   </div>
-                  {toast && <div className="rounded border border-emerald-800 bg-emerald-950/40 p-2 text-xs text-emerald-300">{toast}</div>}
+                  {toast && <div style={{ padding: "6px 10px", borderRadius: 8, background: "rgba(249,115,22,0.2)", color: "#FDBA74", fontSize: "0.76rem" }}>{toast}</div>}
+                  <div><label className="text-xs text-zinc-300">Your Name</label><input type="text" value={userName} onChange={(e) => setUserName(e.target.value)} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white" /></div>
+                  <div><label className="text-xs text-zinc-300">Your Age</label><input type="number" value={userAge} onChange={(e) => setUserAge(e.target.value)} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white" /></div>
                   <div>
-                    <label className="text-xs text-zinc-400">Your Name</label>
-                    <input type="text" value={userName} onChange={(e) => setUserName(e.target.value)} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white" />
-                  </div>
-                  <div>
-                    <label className="text-xs text-zinc-400">Your Age</label>
-                    <input type="number" value={userAge} onChange={(e) => setUserAge(e.target.value)} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white" />
-                  </div>
-                  <div>
-                    <label className="text-xs text-zinc-400">Default Model Tier</label>
+                    <label className="text-xs text-zinc-300">Default Model</label>
                     <select value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white">
-                      <option value="lumo-ultra-405b">🔥 LUMO Ultra 405B (1000+ Lines)</option>
-                      <option value="lumo-70b-pro">🧠 LUMO 70B Pro</option>
-                      <option value="lumo-7b-instruct">⚡ LUMO 7B Fast</option>
+                      <option value="lumo-argon-ultra">🔥 LUMO Argon Ultra</option>
+                      <option value="lumo-pro-ultra">🚀 LUMO Pro Ultra</option>
+                      <option value="lumo-pro">✦ LUMO Pro</option>
+                      <option value="lumo-lite">⚡ LUMO Lite</option>
                     </select>
                   </div>
-                  <div>
-                    <label className="text-xs text-zinc-400">Reply Language</label>
-                    <select value={replyLang} onChange={(e) => setReplyLang(e.target.value)} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white">
-                      <option value="Auto-Detect">Auto-Detect (User Language)</option>
-                      <option value="Hindi / Hinglish">Hindi / Hinglish</option>
-                      <option value="English">English</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-xs text-zinc-400">Theme</label>
-                    <select value={theme} onChange={(e) => setTheme(e.target.value as any)} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white">
-                      <option value="dark">Dark Obsidian-Teal</option>
-                      <option value="light">Light Mode</option>
-                      <option value="system">System</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-xs text-zinc-400">Custom System Instructions</label>
-                    <textarea rows={2} value={customPrompt} onChange={(e) => setCustomPrompt(e.target.value)} className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 p-2 text-xs text-white" />
-                  </div>
-                  <label className="flex items-center gap-2 text-xs text-zinc-300">
-                    <input type="checkbox" checked={memoryOptIn} onChange={(e) => setMemoryOptIn(e.target.checked)} /> Enable LUMO MEMORY
-                  </label>
-                  <label className="flex items-center gap-2 text-xs text-zinc-300">
-                    <input type="checkbox" checked={citationsOptIn} onChange={(e) => setCitationsOptIn(e.target.checked)} /> Enable Search Citations
-                  </label>
-                  <button type="submit" className="lumo-v3-btn-teal" style={{ width: "100%" }}>💾 Save All Settings</button>
-                  <div className="flex gap-2 pt-2">
-                    <Link href="/settings" onClick={() => setSidebarOpen(false)} className="lumo-v3-mod-pill">⚙️ Full Settings Page</Link>
-                    <Link href="/profile" onClick={() => setSidebarOpen(false)} className="lumo-v3-mod-pill">👤 Profile Page</Link>
-                  </div>
+                  <button type="submit" style={{ width: "100%", padding: "9px 14px", borderRadius: 9999, background: "linear-gradient(135deg, #F97316, #FB923C)", color: "#FFFFFF", border: "none", fontWeight: 800, fontSize: "0.8rem" }}>💾 Save Settings</button>
                 </form>
               )}
             </div>
-
-            <div style={{ padding: "12px 14px", borderTop: "1px solid #1e293b", background: "#060911", display: "flex", alignItems: "center", gap: 8 }}>
-              <button
-                type="button"
-                onClick={() => setSettingsOpen((p) => !p)}
-                className="lumo-v3-btn-teal"
-                style={{ flex: 1 }}
-              >
-                ⚙️ {settingsOpen ? "Back to Chat History" : "Open All Settings"}
+            <div style={{ padding: "12px 14px", borderTop: "1px solid rgba(251, 146, 60, 0.25)", background: "#0B0806", display: "flex", alignItems: "center", gap: 8 }}>
+              <button type="button" onClick={() => setSettingsOpen((p) => !p)} style={{ flex: 1, padding: "9px 12px", borderRadius: 10, background: "linear-gradient(135deg, #F97316, #FB923C)", color: "#FFFFFF", border: "none", fontWeight: 800, fontSize: "0.8rem" }}>
+                ⚙️ {settingsOpen ? "Back to History" : "Settings & Profile"}
               </button>
-              {user && (
-                <button type="button" onClick={() => { void logout(); setSidebarOpen(false); }} className="rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white">Logout</button>
-              )}
+              {user && <button type="button" onClick={() => { void logout(); setSidebarOpen(false); }} style={{ padding: "9px 12px", borderRadius: 10, background: "#7F1D1D", color: "#FFFFFF", border: "none", fontSize: "0.75rem", fontWeight: 700 }}>Logout</button>}
             </div>
           </aside>
         </div>
       )}
 
-      <main id="lumo-main-content" className={isImmersive ? styles.mainContentImmersive : styles.mainContent}>
-        {children}
-      </main>
+      <main id="lumo-main-content" className={isImmersive ? styles.mainContentImmersive : styles.mainContent}>{children}</main>
     </div>
   );
 };

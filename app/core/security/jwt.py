@@ -39,7 +39,7 @@ def _get_signing_secret() -> str:
         or ""
     )
 
-    environment = os.getenv("LUMO_ENV", "development").lower()
+    environment = (os.getenv("LUMO_ENV") or os.getenv("ENVIRONMENT") or "development").lower()
 
     if environment == "production":
         if secret in INSECURE_SECRETS or len(secret) < 32:

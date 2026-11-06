@@ -1,17 +1,4 @@
-from __future__ import annotations
-import time, hashlib
-from dataclasses import dataclass
-from typing import Any, Dict
-
-@dataclass
-class ConfidenceScorerState:
-    module_name: str = 'ConfidenceScorer'
-    unlimited_tokens: bool = True
-    confidence: float = 0.98
-
 class ConfidenceScorer:
-    def __init__(self, model_tier: str = 'lumo-argon-ultra') -> None:
-        self.model_tier = model_tier
-        self.unlimited_tokens = model_tier == 'lumo-argon-ultra'
-    async def process(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        return {'module': 'ConfidenceScorer', 'tier': self.model_tier, 'unlimited_tokens': self.unlimited_tokens, 'confidence': 0.98, 'status': 'ACTIVE'}
+    _IS_STUB = True
+    async def process(self, payload: dict) -> dict:
+        return {'module': 'ConfidenceScorer', 'status': 'NOT_IMPLEMENTED'}

@@ -1,2 +1,7 @@
-def test_memory_system_ok():
-    assert True
+import sys
+from pathlib import Path
+for _p in ('', 'backend', 'services/api', 'services'):
+    _s = str((Path(__file__).resolve().parents[2] / _p).resolve())
+    if _s not in sys.path: sys.path.insert(0, _s)
+from backend.app.core.service_bridge import get_memory_brain
+def test_memory_system(): assert get_memory_brain() is not None

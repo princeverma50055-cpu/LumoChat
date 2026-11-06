@@ -3,15 +3,15 @@ import React, { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { LUMO_MODULES } from "@lumo/types";
-import { LumoChatWorkspace } from "../../../../../frontend/src/components/chat/LumoChatWorkspace";
-import { LumoSearchCodeWorkspace } from "../../../../../frontend/src/components/search_code/LumoSearchCodeWorkspace";
-import { LumoVisionVoiceStudio } from "../../../../../frontend/src/components/vision_voice/LumoVisionVoiceStudio";
-import { LumoLibraryManager } from "../../../../../frontend/src/components/library/LumoLibraryManager";
-import { LumoMemoryAgentsStudio } from "../../../../../frontend/src/components/memory_agents/LumoMemoryAgentsStudio";
-import { LumoDeveloperPortal } from "../../../../../frontend/src/components/developer/LumoDeveloperPortal";
-import { LumoBillingPortal } from "../../../../../frontend/src/components/billing/LumoBillingPortal";
-import { LumoAdminConsole } from "../../../../../frontend/src/components/admin/LumoAdminConsole";
-import { LumoModelResearchLab } from "../../../../../frontend/src/components/research/LumoModelResearchLab";
+import { LumoChatWorkspace } from "@/components/chat/LumoChatWorkspace";
+import { LumoSearchCodeWorkspace } from "@/components/search_code/LumoSearchCodeWorkspace";
+import { LumoVisionVoiceStudio } from "@/components/vision_voice/LumoVisionVoiceStudio";
+import { LumoLibraryManager } from "@/components/library/LumoLibraryManager";
+import { LumoMemoryAgentsStudio } from "@/components/memory_agents/LumoMemoryAgentsStudio";
+import { LumoDeveloperPortal } from "@/components/developer/LumoDeveloperPortal";
+import { LumoBillingPortal } from "@/components/billing/LumoBillingPortal";
+import { LumoAdminConsole } from "@/components/admin/LumoAdminConsole";
+import { LumoModelResearchLab } from "@/components/research/LumoModelResearchLab";
 
 function WorkspaceContent() {
   const searchParams = useSearchParams();

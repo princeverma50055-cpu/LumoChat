@@ -60,25 +60,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     } catch {}
   }, [sidebarOpen, pathname]);
 
-  const handleDownloadApp = async () => {
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      await deferredPrompt.userChoice;
-      setDeferredPrompt(null);
-      setShowDownload(false);
-      return;
-    }
-    if (typeof window !== "undefined") {
-      const appUrl = window.location.origin + "/chat";
-      const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LUMO AI App</title><meta http-equiv="refresh" content="0;url=${appUrl}"></head><body style="background:#0E0A08;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><a href="${appUrl}" style="color:#FB923C;font-weight:bold;font-size:18px">Launching LUMO AI App...</a></body></html>`;
-      const blob = new Blob([html], { type: "text/html" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = "LUMO-AI-App.html";
-      document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    }
-  };
+  const handleDownloadApp = async () => { let e = (typeof deferredPrompt !== "undefined" && deferredPrompt) || (window as any).__lumoDeferredPrompt; if (!e) { for (let i=0;i<8;i++) { await new Promise(r=>setTimeout(r,150)); e=(window as any).__lumoDeferredPrompt; if(e) break; } } if (e) { try { await e.prompt(); return; } catch {} } window.alert("📲 LUMO AI App Install:
+1. Tap Chrome ⋮ (top-right)
+2. Tap Install app / Add to Home screen!"); };
 
   const startNewChat = () => {
     const entry = { id: `chat-${Date.now()}`, title: `Chat ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`, updatedAt: "Now" };

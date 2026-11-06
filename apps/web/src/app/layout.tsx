@@ -23,7 +23,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" data-theme="dark" suppressHydrationWarning>
-      <body>
+      <head><link rel="manifest" href="/manifest.json" /><link rel="apple-touch-icon" href="/icon-192.png" /><script dangerouslySetInnerHTML={{__html:`window.__lumoDeferredPrompt=null;window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();window.__lumoDeferredPrompt=e;});if("serviceWorker" in navigator)window.addEventListener("load",function(){navigator.serviceWorker.register("/sw.js",{scope:"/"});});`}} /></head><body>
         <ThemeProvider>
           <AuthProvider>
             <AppShell>{children}</AppShell>

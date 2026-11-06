@@ -167,6 +167,7 @@ export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle
           <form onSubmit={(e) => { e.preventDefault(); if (!isStreaming) void sendNow(input); }} style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 6px", borderRadius: 999, background: "#1C1410", border: "1px solid #FB923C" }}>
             <button type="button" onClick={() => setPlus((p) => !p)} style={{ width: 34, height: 34, borderRadius: "50%", background: "#261B14", color: "#FDBA74", border: "none", fontWeight: 800 }}>＋</button>
             <input type="text" value={input} onChange={(e) => setInput(e.target.value)} placeholder={`Ask ${cur.name}...`} style={{ flex: 1, minWidth: 0, width: "100%", background: "transparent", border: "none", color: "#FFF", fontSize: 14, padding: "6px 4px", outline: "none" }} />
+            <button type="button" title="Voice Mic" onClick={()=>{const S=(window as any).SpeechRecognition||(window as any).webkitSpeechRecognition;if(!S){window.alert("Use Chrome for Voice Mic");return;}const r=new S();r.lang="en-IN";r.onresult=(e:any)=>{const t=e?.results?.[0]?.[0]?.transcript||"";if(t)setInput(p=>p?p+" "+t:t);};r.start();}} style={{width:34,height:34,borderRadius:"50%",background:"#261B14",color:"#FB923C",border:"1px solid #FB923C",fontSize:14}}>🎙️</button>
             {isStreaming ? (
               <button type="button" onClick={stopGeneration} style={{ width: 36, height: 36, borderRadius: "50%", background: "#DC2626", color: "#FFF", border: "none", fontWeight: 800 }}>■</button>
             ) : (

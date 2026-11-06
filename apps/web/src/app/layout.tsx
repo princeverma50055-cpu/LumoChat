@@ -1,34 +1,24 @@
 import React from "react";
-import type { Metadata } from "next";
-import { LUMO_BRAND } from "@lumo/types";
+import type { Metadata, Viewport } from "next";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { AuthProvider } from "@/context/AuthContext";
 import { AppShell } from "@/components/AppShell/AppShell";
 import "@/styles/globals.css";
-
 export const metadata: Metadata = {
-  title: `${LUMO_BRAND.productName} — ${LUMO_BRAND.tagline} | ${LUMO_BRAND.parentOrganization}`,
-  description: LUMO_BRAND.ownershipStatement,
-  authors: [
-    { name: LUMO_BRAND.founderAndOwner, url: LUMO_BRAND.officialWebsite },
-  ],
-  creator: LUMO_BRAND.founderAndOwner,
-  publisher: LUMO_BRAND.parentOrganization,
+  title: "LUMO AI",
+  description: "LUMO AI — Intelligent Multi-Model Assistant",
+  manifest: "/manifest.json",
+  icons: { icon: "/icon-192.png", shortcut: "/icon-192.png", apple: "/icon-192.png" },
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "LUMO AI" },
 };
-
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export const viewport: Viewport = { themeColor: "#F97316", width: "device-width", initialScale: 1 };
+const B = `window.__lumoDeferredPrompt=null;window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();window.__lumoDeferredPrompt=e;window.dispatchEvent(new Event("lumo-pwa-ready"));});if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(function(){});}`;
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" data-theme="dark" suppressHydrationWarning>
-      <head><link rel="manifest" href="/manifest.json" /><link rel="apple-touch-icon" href="/icon-192.png" /><script dangerouslySetInnerHTML={{__html:`window.__lumoDeferredPrompt=null;window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();window.__lumoDeferredPrompt=e;});if("serviceWorker" in navigator)window.addEventListener("load",function(){navigator.serviceWorker.register("/sw.js",{scope:"/"});});`}} /></head><body>
-        <ThemeProvider>
-          <AuthProvider>
-            <AppShell>{children}</AppShell>
-          </AuthProvider>
-        </ThemeProvider>
+      <body>
+        <script dangerouslySetInnerHTML={{ __html: B }} />
+        <ThemeProvider><AuthProvider><AppShell>{children}</AppShell></AuthProvider></ThemeProvider>
       </body>
     </html>
   );

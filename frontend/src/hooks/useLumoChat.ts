@@ -215,13 +215,7 @@ async function generateOfflineIntelligentReply(
   const reqLines = getReqLines(prompt);
 
   // 1. If user explicitly asks for large N-line code (e.g. 500 or 1000 lines)
-  if (reqLines && reqLines >= 80 && isExplicitCodeRequest(q)) {
-    const code = buildPythonCode(prompt, reqLines);
-    const cnt = code.split("\n").length;
-    return hi
-      ? `Yahan aapke liye **${cnt} lines** ka complete, production-ready Python code hai (\`${slug.toUpperCase()}\`):\n\n\`\`\`python\n${code}\n\`\`\``
-      : `Here is your complete **${cnt}-line** Python implementation (\`${slug.toUpperCase()}\`):\n\n\`\`\`python\n${code}\n\`\`\``;
-  }
+  
 
   // 2. Call Real Multi-Turn LLM Engine first!
   const llmReply = await callRealLLMEngine(prompt, slug, thinkingLevel, history);

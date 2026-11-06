@@ -35,8 +35,8 @@ export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle
   initialMessages = [],
 }) => {
   const router = useRouter();
-  const [modelSlug, setModelSlug] = useState("lumo-argon-ultra");
-  const [think, setThink] = useState("high");
+  const [modelSlug, setModelSlug] = useState("lumo-lite");
+  const [think, setThink] = useState("fast");
   const [sheet, setSheet] = useState(false);
   const [qMod, setQMod] = useState("");
   const [input, setInput] = useState("");
@@ -62,7 +62,7 @@ export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle
     if (!txt.trim() && !attached) return;
     const full = attached ? `${txt.trim()}\n[Attached: ${attached}]` : txt.trim();
     setInput(""); setAttached(null); setPlus(false); setSheet(false);
-    await sendMessage(full, modelSlug);
+    await sendMessage(full, modelSlug, think);
   };
 
   const cur = MODELS.find((m) => m.id === modelSlug) || MODELS[3]!;

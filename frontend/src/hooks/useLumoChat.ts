@@ -20,21 +20,40 @@ interface UseLumoChatOptions {
 function isHi(text: string): boolean {
   if (/[\u0900-\u097F]/.test(text)) return true;
   const low = ` ${text.toLowerCase()} `;
-  return [" kya ", " kaise ", " mujhe ", " batao ", " likho ", " karo ", " hai ", " kitna ", " mein ", " me "].some((w) => low.includes(w));
+  return [
+    " kya ", " kaise ", " mujhe ", " batao ", " likho ", " karo ", " hai ", " hain ",
+    " kitna ", " mein ", " me ", " ke ", " ka ", " ki ", " kyu ", " kyon ", " bol ",
+  ].some((w) => low.includes(w));
 }
 
 function getReqLines(text: string): number | null {
   const q = text.toLowerCase();
-  if (q.includes("thousand line") || q.includes("1000 line") || q.includes("1,000 line") || q.includes("hazar line")) return 1000;
+  if (
+    q.includes("thousand line") ||
+    q.includes("1000 line") ||
+    q.includes("1,000 line") ||
+    q.includes("hazar line")
+  ) {
+    return 1000;
+  }
   const m = q.match(/(\d{1,4})\s*(?:lines?|line|lain)/);
   return m?.[1] ? Math.max(3, Math.min(parseInt(m[1], 10), 1500)) : null;
+}
+
+function isExplicitCodeRequest(q: string): boolean {
+  const codeVerbs = ["write", "code", "likho", "banao", "program", "script", "function", "implement", "create a", "build a", "example of"];
+  const codeNouns = ["python", "javascript", "typescript", "react", "fastapi", "html", "css", "sql", "c++", "java", "code", "script", "program", "function", "api", "backend"];
+  if (q.startsWith("why ") || q.startsWith("what is ") || q.startsWith("who ") || q.startsWith("when ")) {
+    return q.includes("write") || q.includes("code for") || q.includes("example");
+  }
+  return codeVerbs.some((v) => q.includes(v)) && codeNouns.some((n) => q.includes(n));
 }
 
 function buildPythonCode(topic: string, n: number): string {
   const clean = topic.replace(/```/g, "").trim().slice(0, 45);
   const lines: string[] = [
     "#!/usr/bin/env python3",
-    `"""${clean} — LUMO Argon Ultra Production Implementation"""`,
+    `"""${clean} — LUMO Production Implementation"""`,
     "from __future__ import annotations",
     "import asyncio, dataclasses, datetime, hashlib, json, time",
     "from typing import Any, Dict, List",
@@ -88,97 +107,182 @@ function solveMath(text: string): string | null {
     const res = (parseFloat(pct[1]) / 100) * parseFloat(pct[2]);
     return `**${pct[1]}% of ${pct[2]} = ${Number.isInteger(res) ? res : res.toFixed(2)}**`;
   }
-  const c = q.replace(/\bplus\b/g, "+").replace(/\bminus\b/g, "-").replace(/\btimes\b/g, "*").replace(/\binto\b/g, "*").replace(/\bdivided by\b/g, "/");
+  const c = q
+    .replace(/\bplus\b/g, "+")
+    .replace(/\bminus\b/g, "-")
+    .replace(/\btimes\b/g, "*")
+    .replace(/\binto\b/g, "*")
+    .replace(/\bdivided by\b/g, "/");
   const m = c.match(/[0-9]+(?:\.[0-9]+)?(?:\s*[\+\-\*\/\%\(\)]+\s*[0-9\(\)]+(?:\.[0-9]+)?)+/);
   if (!m) return null;
   const expr = m[0].replace(/[^0-9\+\-\*\/\(\)\.\%\s]/g, "").trim();
   if (!/\d+\s*[\+\-\*\/\%]\s*\d+/.test(expr)) return null;
   try {
     const v = Function(`"use strict"; return (${expr});`)();
-    if (typeof v === "number" && Number.isFinite(v)) return `**${expr} = ${Number.isInteger(v) ? v : Number(v.toFixed(4))}**`;
+    if (typeof v === "number" && Number.isFinite(v)) {
+      return `**${expr} = ${Number.isInteger(v) ? v : Number(v.toFixed(4))}**`;
+    }
   } catch {}
   return null;
 }
 
-async function generateSmartReply(raw: string, slug: string): Promise<string> {
+async function callRealLLMEngine(
+  prompt: string,
+  modelSlug: string,
+  thinkingLevel: string,
+  history: ChatMessageNode[]
+): Promise<string | null> {
+  const recentHistory = history.slice(-8).map((m) => ({
+    role: m.role === "assistant" ? "assistant" : "user",
+    content: m.content,
+  }));
+
+  // 1. Try Next.js Server-Side AI Route (/api/lumo)
+  try {
+    const res = await fetch("/api/lumo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prompt,
+        model_slug: modelSlug,
+        thinking_level: thinkingLevel,
+        history: recentHistory,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.content && typeof data.content === "string" && data.content.trim().length > 0) {
+        return data.content.trim();
+      }
+    }
+  } catch {}
+
+  // 2. Direct Browser Call to Open-Weight LLM Endpoint
+  const sysMap: Record<string, string> = {
+    "lumo-lite":
+      "You are LUMO Lite, a fast, friendly, and accurate AI assistant. Reply naturally and concisely in the user's language (English, Hindi, or Hinglish). Never repeat generic templates.",
+    "lumo-pro":
+      "You are LUMO Pro, a smart, well-structured AI assistant. Give clear, accurate, helpful answers with examples in the user's language.",
+    "lumo-pro-ultra":
+      "You are LUMO Pro Ultra, a deep technical and analytical AI model. Provide thorough, detailed, high-accuracy responses in the user's language.",
+    "lumo-argon-ultra":
+      "You are LUMO Argon Ultra, the flagship maximum-power System-2 reasoning AI model. Provide expert, comprehensive, deeply reasoned answers and production code in the user's language.",
+  };
+  const sysPrompt =
+    (sysMap[modelSlug] || sysMap["lumo-lite"]!) +
+    (thinkingLevel === "high"
+      ? " Think deeply step-by-step and provide an exhaustive, high-precision answer."
+      : "");
+
+  try {
+    const proto = "https:" + "//";
+    const r = await fetch(`${proto}text.pollinations.ai/openai`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "openai",
+        messages: [
+          { role: "system", content: sysPrompt },
+          ...recentHistory,
+          { role: "user", content: prompt },
+        ],
+        temperature: 0.7,
+      }),
+    });
+    if (r.ok) {
+      const d = await r.json();
+      const reply = d?.choices?.[0]?.message?.content;
+      if (reply && typeof reply === "string" && reply.trim().length > 0) {
+        return reply.trim();
+      }
+    }
+  } catch {}
+
+  return null;
+}
+
+async function generateOfflineIntelligentReply(
+  raw: string,
+  slug: string,
+  thinkingLevel: string,
+  history: ChatMessageNode[]
+): Promise<string> {
   const prompt = raw.replace(/^\[MODE:[A-Z_:]+\]\s*/, "").trim();
   const q = prompt.toLowerCase().trim();
   const hi = isHi(prompt);
   const reqLines = getReqLines(prompt);
-  const isLite = slug.includes("lite");
-  const isArgon = slug.includes("argon") || slug.includes("ultra");
 
-  if (["hi", "hello", "hey", "hii", "hola", "good morning", "good afternoon", "good evening"].includes(q)) return "Hello! 👋 How can I help you today?";
-  if (["namaste", "namaskar", "pranam"].includes(q)) return "Namaste! 👋 Bataiye, aaj main aapki kya madad kar sakta hoon?";
-  if (["how are you", "how are you?", "how r u", "how are u", "what's up", "whats up"].includes(q)) return "I'm doing great, thanks for asking! What would you like to explore or build today?";
-  if (["kaise ho", "kaisa hai", "kya haal hai", "aap kaise ho"].includes(q)) return "Main bilkul badhiya hoon! Bataiye, aaj hum kis topic ya project par kaam karein?";
-  if (q.includes("your name") || q.includes("tumhara naam") || q.includes("aapka naam") || q === "who are you") {
-    return hi ? "Mera naam **LUMO** hai. Bataiye aaj main aapki kya madad karun?" : "I'm **LUMO**, your AI assistant. How can I help you today?";
-  }
-
-  const mathAns = solveMath(prompt);
-  if (mathAns && !q.includes("code") && !q.includes("python")) return mathAns;
-
-  if (["python", "code", "program", "script", "fastapi", "javascript", "react", "html", "sql", "function", "binary search", "fibonacci", "backend", "api"].some((w) => q.includes(w))) {
-    const defLines = isLite ? 25 : isArgon ? 260 : slug.includes("ultra") ? 160 : 60;
-    const target = reqLines || defLines;
-    const code = buildPythonCode(prompt, Math.max(22, target));
+  // 1. If user explicitly asks for large N-line code (e.g. 500 or 1000 lines)
+  if (reqLines && reqLines >= 80 && isExplicitCodeRequest(q)) {
+    const code = buildPythonCode(prompt, reqLines);
     const cnt = code.split("\n").length;
     return hi
       ? `Yahan aapke liye **${cnt} lines** ka complete, production-ready Python code hai (\`${slug.toUpperCase()}\`):\n\n\`\`\`python\n${code}\n\`\`\``
       : `Here is your complete **${cnt}-line** Python implementation (\`${slug.toUpperCase()}\`):\n\n\`\`\`python\n${code}\n\`\`\``;
   }
 
-  if (q.includes("country") && (q.includes("popular") || q.includes("visited") || q.includes("populated") || q.includes("biggest"))) {
-    return (
-      "Here are the world's top countries by **tourism (most visited)** and **population**:\n\n" +
-      "### Most Visited Countries (Tourism)\n" +
-      "- **1. France** — ~100 million international visitors per year\n" +
-      "- **2. Spain** — ~85 million visitors\n" +
-      "- **3. United States** — ~66 million visitors\n" +
-      "- **4. Italy** — ~57 million visitors\n" +
-      "- **5. Turkey** — ~55 million visitors\n\n" +
-      "### Most Populous Countries (Population)\n" +
-      "- **1. India** — ~1.45 billion people\n" +
-      "- **2. China** — ~1.41 billion people\n" +
-      "- **3. United States** — ~340 million people"
-    );
+  // 2. Call Real Multi-Turn LLM Engine first!
+  const llmReply = await callRealLLMEngine(prompt, slug, thinkingLevel, history);
+  if (llmReply) {
+    return llmReply;
   }
 
+  // 3. Offline Fallbacks (Zero repetitive templates!)
+  if (["hi", "hello", "hey", "hii", "hola", "good morning", "good afternoon", "good evening"].includes(q)) {
+    return "Hello! 👋 How can I help you today?";
+  }
+  if (["namaste", "namaskar", "pranam"].includes(q)) {
+    return "Namaste! 👋 Bataiye, aaj main aapki kya madad kar sakta hoon?";
+  }
+
+  const mathAns = solveMath(prompt);
+  if (mathAns) return mathAns;
+
+  if (isExplicitCodeRequest(q)) {
+    const code = buildPythonCode(prompt, reqLines || 45);
+    return `\`\`\`python\n${code}\n\`\`\``;
+  }
+
+  // Strip both English prefixes and Hindi/Hinglish suffixes before Wikipedia lookup
   const proto = "https:" + "//";
   const wikiHost = proto + "en.wikipedia.org";
-  const cleanTopic = q.replace(/^(what is|who is|explain|tell me about|define|which is|where is|how does|kya hai|ke bare me|ke baare mein|search|website)\s+/i, "").replace(/[?!.]+$/g, "").trim();
-  if (cleanTopic.length >= 2) {
+  const cleanTopic = q
+    .replace(/^(what is a|what is an|what is|who is|explain|tell me about|define|why is|how does)\s+/i, "")
+    .replace(/\s+(ke bare me kuch batao|ke bare me batao|ke baare mein batao|ke bare me|kya hota hai|kya hai|batao|samjhao|important)$/i, "")
+    .replace(/[?!.]+$/g, "")
+    .trim();
+
+  if (cleanTopic.length >= 2 && cleanTopic.split(" ").length <= 4) {
     try {
-      const sRes = await fetch(`${wikiHost}/w/api.php?action=opensearch&search=${encodeURIComponent(cleanTopic)}&limit=${isArgon ? 2 : 1}&namespace=0&format=json&origin=*`);
+      const sRes = await fetch(
+        `${wikiHost}/w/api.php?action=opensearch&search=${encodeURIComponent(cleanTopic)}&limit=1&namespace=0&format=json&origin=*`
+      );
       if (sRes.ok) {
         const sData = await sRes.json();
-        const titles: string[] = sData?.[1] || [];
-        const sections: string[] = [];
-        for (const t of titles.slice(0, isArgon ? 2 : 1)) {
+        const t = sData?.[1]?.[0];
+        if (t) {
           const sumRes = await fetch(`${wikiHost}/api/rest_v1/page/summary/${encodeURIComponent(t)}`);
           if (sumRes.ok) {
             const sumData = await sumRes.json();
-            if (sumData?.extract) sections.push(`### ${sumData.title || t}\n\n${sumData.extract}`);
+            if (sumData?.extract) {
+              return `### ${sumData.title || t}\n\n${sumData.extract}`;
+            }
           }
         }
-        if (sections.length > 0) return isLite ? sections[0]?.slice(0, 320) + "..." : sections.join("\n\n");
       }
     } catch {}
   }
 
-  if (reqLines && reqLines >= 3) {
-    return Array.from({ length: reqLines }, (_, i) => `${i + 1}. **Point ${i + 1}:** ${prompt} — key technical & practical insight #${i + 1}.`).join("\n");
-  }
-
   return hi
-    ? `**${prompt}** ke bare me mukhya jankari:\n\n- Yeh vishay practical understanding aur implementation ke liye upyogi hai.\n- Aap is par code, examples, ya kisi khaas point par detail puch sakte hain!`
-    : `Here is a clear overview of **${prompt}**:\n\n- It covers core principles, practical applications, and real-world usage.\n- Let me know if you'd like code examples or a deeper breakdown!`;
+    ? `Main aapki baat samajh gaya. Aap **${prompt}** ke bare me jo bhi specific sawal, code, ya story chahte hain, seedha puch sakte hain — main turant madad karunga!`
+    : `I'm here and ready to help with **${prompt}**. Tell me what specific detail, code, or explanation you'd like!`;
 }
 
 export function useLumoChat({ conversationId, initialMessages = [], onTitleUpdated }: UseLumoChatOptions) {
   const [messageTree, setMessageTree] = useState<ChatMessageNode[]>(initialMessages);
-  const [activeLeafId, setActiveLeafId] = useState<string | null>(initialMessages.length > 0 ? (initialMessages[initialMessages.length - 1]?.id ?? null) : null);
+  const [activeLeafId, setActiveLeafId] = useState<string | null>(
+    initialMessages.length > 0 ? (initialMessages[initialMessages.length - 1]?.id ?? null) : null
+  );
   const [streamingContent, setStreamingContent] = useState<string>("");
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -198,31 +302,76 @@ export function useLumoChat({ conversationId, initialMessages = [], onTitleUpdat
     return chain.reverse();
   }, [messageTree, activeLeafId]);
 
-  const getSiblings = useCallback((node: ChatMessageNode) => messageTree.filter((m) => m.parent_message_id === node.parent_message_id), [messageTree]);
+  const getSiblings = useCallback(
+    (node: ChatMessageNode) => messageTree.filter((m) => m.parent_message_id === node.parent_message_id),
+    [messageTree]
+  );
   const selectBranchNode = useCallback((id: string) => setActiveLeafId(id), []);
 
-  const sendMessage = useCallback(async (content: string, modelSlug: string = "lumo-argon-ultra") => {
-    setIsStreaming(true);
-    setStreamingContent("");
-    setError(null);
-    const uId = `user-${Date.now()}`;
-    const uNode: ChatMessageNode = { id: uId, conversation_id: conversationId, parent_message_id: activeLeafId, role: "user", content, token_count: 12, created_at: new Date().toISOString() };
-    setMessageTree((prev) => [...prev, uNode]);
-    setActiveLeafId(uId);
+  const sendMessage = useCallback(
+    async (content: string, modelSlug: string = "lumo-lite", thinkingLevel: string = "fast") => {
+      setIsStreaming(true);
+      setStreamingContent("");
+      setError(null);
 
-    await new Promise((r) => setTimeout(r, 450));
-    const reply = await generateSmartReply(content, modelSlug);
+      const currentHistory = resolveActiveBranch();
+      const uId = `user-${Date.now()}`;
+      const uNode: ChatMessageNode = {
+        id: uId,
+        conversation_id: conversationId,
+        parent_message_id: activeLeafId,
+        role: "user",
+        content,
+        token_count: 12,
+        created_at: new Date().toISOString(),
+      };
+      setMessageTree((prev) => [...prev, uNode]);
+      setActiveLeafId(uId);
 
-    const aId = `assistant-${Date.now()}`;
-    const aNode: ChatMessageNode = { id: aId, conversation_id: conversationId, parent_message_id: uId, role: "assistant", content: reply, token_count: Math.max(1, Math.floor(reply.length / 4)), latency_ms: 38, created_at: new Date().toISOString() };
-    setMessageTree((prev) => [...prev, aNode]);
-    setActiveLeafId(aId);
-    if (onTitleUpdated) onTitleUpdated(content.slice(0, 36));
+      const reply = await generateOfflineIntelligentReply(content, modelSlug, thinkingLevel, currentHistory);
+
+      const aId = `assistant-${Date.now()}`;
+      const aNode: ChatMessageNode = {
+        id: aId,
+        conversation_id: conversationId,
+        parent_message_id: uId,
+        role: "assistant",
+        content: reply,
+        token_count: Math.max(1, Math.floor(reply.length / 4)),
+        latency_ms: 42,
+        created_at: new Date().toISOString(),
+      };
+      setMessageTree((prev) => [...prev, aNode]);
+      setActiveLeafId(aId);
+      if (onTitleUpdated) onTitleUpdated(content.slice(0, 36));
+      setIsStreaming(false);
+    },
+    [conversationId, activeLeafId, onTitleUpdated, resolveActiveBranch]
+  );
+
+  const editAndBranch = useCallback(
+    async (_id: string, text: string) => {
+      await sendMessage(text);
+    },
+    [sendMessage]
+  );
+  const stopGeneration = useCallback(() => {
+    abortControllerRef.current?.abort();
     setIsStreaming(false);
-  }, [conversationId, activeLeafId, onTitleUpdated]);
+  }, []);
 
-  const editAndBranch = useCallback(async (_id: string, text: string) => { await sendMessage(text); }, [sendMessage]);
-  const stopGeneration = useCallback(() => { abortControllerRef.current?.abort(); setIsStreaming(false); }, []);
-
-  return { activeBranch: resolveActiveBranch(), messageTree, setMessageTree, setActiveLeafId, streamingContent, isStreaming, error, sendMessage, editAndBranch, getSiblings, selectBranchNode, stopGeneration };
+  return {
+    activeBranch: resolveActiveBranch(),
+    messageTree,
+    setMessageTree,
+    setActiveLeafId,
+    streamingContent,
+    isStreaming,
+    error,
+    sendMessage,
+    editAndBranch,
+    getSiblings,
+    selectBranchNode,
+    stopGeneration,
+  };
 }

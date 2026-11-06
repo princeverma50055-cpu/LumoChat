@@ -30,6 +30,29 @@ const CHIPS = [
   "25% of 480 + (256 * 16) kitna hota hai?",
 ];
 
+function renderCodeAndText(text: string): React.ReactNode {
+  if (!text) return null;
+  return text.split(/(```[\s\S]*?```)/g).map((blk, i) => {
+    if (blk.startsWith("```") && blk.endsWith("```")) {
+      const lines = blk.slice(3, -3).trim().split("\n");
+      const f = (lines[0] || "").trim();
+      const hasL = /^[a-zA-Z0-9_+-]+$/.test(f);
+      const code = hasL ? lines.slice(1).join("\n") : lines.join("\n");
+      const cnt = code.split("\n").length;
+      return (
+        <div key={i} style={{ margin: "10px 0", borderRadius: 12, border: "1px solid #FB923C", background: "#080604", overflow: "hidden" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 12px", background: "#1C130E", borderBottom: "1px solid rgba(251,146,60,0.35)", fontSize: 12 }}>
+            <span style={{ color: "#FDBA74", fontWeight: 800, fontFamily: "monospace" }}>💻 {hasL ? f.toUpperCase() : "CODE"} • {cnt} Lines</span>
+            <button type="button" onClick={() => { navigator.clipboard?.writeText(code); window.alert("✓ Copied " + cnt + " lines of code!"); }} style={{ background: "#F97316", color: "#FFF", border: "none", borderRadius: 8, padding: "4px 10px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}>📋 Copy Code ({cnt})</button>
+          </div>
+          <pre style={{ margin: 0, padding: 12, fontSize: 12, lineHeight: 1.55, color: "#FED7AA", overflowX: "auto", maxHeight: 420 }}><code>{code}</code></pre>
+        </div>
+      );
+    }
+    return <div key={i} className="whitespace-pre-wrap text-sm leading-relaxed text-white">{blk.replace(/\*\*/g, "")}</div>;
+  });
+}
+
 export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle?: string; initialMessages?: ChatMessageNode[] }> = ({
   conversationId = "00000000-0000-0000-0000-000000000101",
   initialMessages = [],
@@ -126,7 +149,7 @@ export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle
           )}
 
           {activeBranch.map((msg) => (
-            <div key={msg.id} className={msg.role === "user" ? "flex justify-end" : ""}>
+            <div key={msg.id} className={msg.role === "user" ? "flex justify-end" : ""} onContextMenu={(e) => { e.preventDefault(); const act = window.prompt("Message Action: Type 1 to Edit, 2 to Reply, 3 to Copy, 4 to Share:", "1"); if (act === "1") setInput(msg.content); else if (act === "2") setInput("Replying to: " + msg.content.slice(0, 60) + " — "); else if (act === "3") navigator.clipboard?.writeText(msg.content); else if (act === "4" && (navigator as any).share) (navigator as any).share({ text: msg.content }).catch(()=>{}); }}>
               <div style={{ maxWidth: msg.role === "user" ? "85%" : "100%", padding: "11px 14px", borderRadius: 16, background: msg.role === "user" ? "#F97316" : "#16100C", border: "1px solid #FB923C", color: "#FFF" }}>
                 {msg.role !== "user" && (
                   <div className="flex items-center justify-between mb-1">

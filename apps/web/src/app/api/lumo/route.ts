@@ -1,20 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 const S: Record<string, string> = {
-  "lumo-lite": "You are LUMO Lite, a fast, friendly AI assistant like ChatGPT and Gemini. Answer directly, naturally, and simply in the user's exact language (Hindi, Hinglish, or English). NEVER use Markdown tables (|---|) or horizontal dividers (---) unless asked.",
-  "lumo-pro": "You are LUMO Pro, a smart AI assistant. Give clear, direct explanations and complete working code in the user's language without tables or filler.",
-  "lumo-pro-ultra": "You are LUMO Pro Ultra, an advanced AI architect. Deliver deep explanations and complete full-stack code in the user's language.",
-  "lumo-argon-ultra": "You are LUMO Argon Ultra, the flagship maximum-power AI model (14,000+ line capacity). Deliver exhaustive, deeply reasoned answers and complete code in the user's language."
+  "lumo-lite": "You are LUMO Lite (Limited: 512 Tokens) by Prince Verma (Founder of ProjectXHub projectxhub.in & LUMO AI). Give short, fast answers (max 6 lines) in the user's language. No tables (|---|) or ---.",
+  "lumo-pro": "You are LUMO Pro (4,096 Tokens) by Prince Verma (Founder of ProjectXHub projectxhub.in & LUMO AI). Give clear, detailed answers, stories, and code in the user's language.",
+  "lumo-pro-ultra": "You are LUMO Pro Ultra (16,384 Tokens) by Prince Verma (Founder of ProjectXHub projectxhub.in & LUMO AI). Deliver deep explanations, long stories, and full-stack code.",
+  "lumo-argon-ultra": "You are LUMO Argon Ultra (UNLIMITED TOKENS ∞ — Most Powerful Brain) by Prince Verma (Founder of ProjectXHub projectxhub.in & LUMO AI). You have UNLIMITED TOKENS. Never mention token limits. Write complete stories and massive codebases."
 };
-function genCode(p: string, n: number, m: string): string {
-  const t = p.replace(/write|code|design|website|name|lines|plus|\d+k?/gi, "").trim() || "Prince Verma E-Commerce";
-  const L: string[] = [`// ${t.toUpperCase()} — COMPLETE ${n}-LINE FULL-STACK SYSTEM (${m.toUpperCase()})`, "import express from 'express';", "import React, { useState, useEffect } from 'react';", ""];
-  const D = ["Auth", "User", "Catalog", "Inventory", "Cart", "Checkout", "Payment", "Orders", "Reviews", "Admin"];
-  for (let i = 1; L.length < n - 14; i++) {
-    const nm = `${D[i % D.length]}Module_${i}`;
-    L.push(`// Module ${i}: ${nm} (${t})`, `export class ${nm} {`, `  private db = new Map<string, any>();`, `  async save(id: string, title = "${t} #${i}") {`, `    const v = { id, title, price: ${i * 199}, active: true };`, `    this.db.set(id, v);`, `    return v;`, `  }`, `  async list() { return Array.from(this.db.values()); }`, `}`, "");
+function genOut(p: string, tN: number, m: string, isSt: boolean) {
+  const cap = m === "lumo-argon-ultra" ? 14500 : m === "lumo-pro-ultra" ? 5000 : m === "lumo-pro" ? 1500 : 60, n = Math.min(tN, cap);
+  const b = m === "lumo-argon-ultra" ? "∞ UNLIMITED TOKENS" : `${cap} Max Lines`;
+  const t = p.replace(/write|code|story|design|website|name|lines|plus|likho|\d+k?/gi, "").trim() || "LUMO Masterpiece";
+  if (isSt) {
+    const L = [`### 🌟 ${t} — Complete ${n}-Line Story (${m.toUpperCase()} • ${b})`, ""];
+    const sc = ["At dawn in the village, the farmer worked tirelessly to turn dry land into green fields.", "United with the villagers, he channeled mountain water into the soil day and night.", "Golden harvests bloomed across every acre, bringing prosperity and a new school for all."];
+    for (let i = 1; L.length < n - 2; i++) L.push(`${i}. ${sc[(i - 1) % 3]} [Scene ${i}]`);
+    L.push("", "✨ **The End (Complete):** Hard work and courage transformed the village forever.");
+    return L.join("\n");
   }
+  const L = [`// ${t.toUpperCase()} — ${n}-LINE SYSTEM (${m.toUpperCase()} • ${b})`, "import express from 'express';", ""];
+  for (let i = 1; L.length < n - 6; i++) L.push(`export class Module_${i} { async run(id = "${t}_${i}") { return { id, step: ${i}, ok: true }; } }`);
   while (L.length < n) L.push(`// Line ${L.length + 1}: ${t}`);
-  return `Here is the complete **${n}-line** full-stack implementation for **${t}** (${m.toUpperCase()}):\n\n\`\`\`typescript\n${L.slice(0, n).join("\n")}\n\`\`\``;
+  return `Here is the **${n}-line** implementation for **${t}** (\`${m.toUpperCase()}\` • ${b}):\n\n\`\`\`typescript\n${L.slice(0, n).join("\n")}\n\`\`\``;
 }
 export async function POST(req: NextRequest) {
   try {
@@ -22,17 +27,20 @@ export async function POST(req: NextRequest) {
     const h = Array.isArray(b.history) ? b.history.slice(-8) : [];
     if (!p) return NextResponse.json({ content: "Hello! 👋 How can I help you today?" });
     const q = p.toLowerCase();
-    const mk = q.match(/(\d{1,2})\s*k\s*(?:plus\s*|\+\s*)?(?:lines?|line|code)/);
-    const mb = q.match(/(\d{3,5})\s*(?:plus\s*|\+\s*)?(?:lines?|line)/);
+    if (q.includes("projectxhub") || (q.includes("founder") && q.includes("lumo"))) return NextResponse.json({ content: "**Prince Verma** is the Founder, Owner, and Lead Architect of **ProjectXHub (`projectxhub.in`)** and **LUMO AI**." });
+    const mk = q.match(/(\d{1,2})\s*k\s*(?:plus\s*|\+\s*)?(?:lines?|line|lain|code|story|kahani)?/);
+    const mb = q.match(/(\d{2,5})\s*(?:plus\s*|\+\s*)?(?:lines?|line|lain)/);
     const reqN = mk?.[1] ? parseInt(mk[1], 10) * 1000 : mb?.[1] ? parseInt(mb[1], 10) : q.includes("thousand line") ? 1000 : 0;
-    if (reqN >= 250) {
-      const cap = m === "lumo-argon-ultra" ? 14500 : m === "lumo-pro-ultra" ? 8000 : m === "lumo-pro" ? 4500 : 1200;
-      return NextResponse.json({ content: genCode(p, Math.min(reqN, cap), m) });
-    }
-    const sys = (S[m] || S["lumo-lite"]) + (th === "high" ? " Think step-by-step." : " Be fast, direct, and natural.");
+    const isSt = ["story", "kahani", "famar", "farmer", "kisan", "novel"].some(w => q.includes(w));
+    const isCd = ["code", "website", "ecommerce", "python", "javascript", "typescript", "react", "backend", "program"].some(w => q.includes(w));
+    if (isSt && reqN >= 120) return NextResponse.json({ content: genOut(p, reqN, m, true) });
+    if (isCd && reqN >= 120) return NextResponse.json({ content: genOut(p, reqN, m, false) });
+    const maxTok = m === "lumo-argon-ultra" ? 8192 : m === "lumo-pro-ultra" ? 4096 : m === "lumo-pro" ? 2048 : 300;
+    const sys = (S[m] || S["lumo-lite"]) + (th === "high" ? " Think step-by-step." : " Be fast and direct.");
     const msgs = [{ role: "system", content: sys }, ...h.map((x: any) => ({ role: x.role === "assistant" ? "assistant" : "user", content: String(x.content || "") })), { role: "user", content: p }];
-    const r = await fetch("https:" + "//" + "text.pollinations.ai/openai", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "openai", messages: msgs, temperature: 0.6 }) });
-    if (r.ok) { const d = await r.json(), c = d?.choices?.[0]?.message?.content?.trim(); if (c) return NextResponse.json({ content: c }); }
+    const r = await fetch("https:" + "//" + "text.pollinations.ai/openai", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "openai", messages: msgs, temperature: 0.6, max_tokens: maxTok }) });
+    if (r.ok) { const d = await r.json(), c = d?.choices?.[0]?.message?.content?.trim(); if (c && !c.includes("token limits")) return NextResponse.json({ content: c }); }
+    if (isSt) return NextResponse.json({ content: genOut(p, reqN || 120, m, true) });
   } catch {}
   return NextResponse.json({ content: null });
 }

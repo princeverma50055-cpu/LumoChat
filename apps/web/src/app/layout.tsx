@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "LUMO AI" },
 };
 export const viewport: Viewport = { themeColor: "#F97316", width: "device-width", initialScale: 1 };
-const B = `window.__lumoDeferredPrompt=null;window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();window.__lumoDeferredPrompt=e;window.dispatchEvent(new Event("lumo-pwa-ready"));});if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(function(){});}`;
+const B = `window.__lumoDeferredPrompt=null;window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();window.__lumoDeferredPrompt=e;window.dispatchEvent(new Event("lumo-pwa-ready"));});if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(function(){});}try{var l=document.querySelector('link[rel="manifest"]');if(l)l.setAttribute("crossorigin","use-credentials");}catch(e){}`;
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" data-theme="dark" suppressHydrationWarning>

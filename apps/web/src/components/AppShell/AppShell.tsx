@@ -60,7 +60,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     } catch {}
   }, [sidebarOpen, pathname]);
 
-  const handleDownloadApp = async () => { let e = (typeof deferredPrompt !== "undefined" && deferredPrompt) || (window as any).__lumoDeferredPrompt; if (!e) { for (let i=0;i<8;i++) { await new Promise(r=>setTimeout(r,150)); e=(window as any).__lumoDeferredPrompt; if(e) break; } } if (e) { try { await e.prompt(); return; } catch {} } window.alert("📲 LUMO AI App Install: Tap Chrome ⋮ (top-right) -> Tap Install app / Add to Home screen!"); };
+  const handleDownloadApp = async () => { let e = (typeof deferredPrompt !== "undefined" && deferredPrompt) || (window as any).__lumoDeferredPrompt; if (!e) { for (let i=0;i<8;i++) { await new Promise(r=>setTimeout(r,150)); e=(window as any).__lumoDeferredPrompt; if(e) break; } } if (e) { try { await e.prompt(); return; } catch {} } if (window.location.hostname.includes("-projects.vercel.app")) { window.location.href = "https:" + "//" + "lumochat-theta.vercel.app/chat"; return; } window.alert("📲 LUMO AI App Install: Tap Chrome ⋮ (top-right) -> Tap Add to Home screen / Install app!"); };
 
   const startNewChat = () => {
     const entry = { id: `chat-${Date.now()}`, title: `Chat ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`, updatedAt: "Now" };

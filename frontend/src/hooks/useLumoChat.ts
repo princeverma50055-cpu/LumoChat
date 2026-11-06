@@ -36,8 +36,10 @@ function getReqLines(text: string): number | null {
   ) {
     return 1000;
   }
-  const m = q.match(/(\d{1,4})\s*(?:lines?|line|lain)/);
-  return m?.[1] ? Math.max(3, Math.min(parseInt(m[1], 10), 1500)) : null;
+  const mk = q.match(/(\d{1,2})\s*k\s*(?:plus\s*|\+\s*)?(?:lines?|line|lain|code|story)?/);
+  if (mk?.[1]) return Math.min(parseInt(mk[1], 10) * 1000, 14500);
+  const m = q.match(/(\d{1,5})\s*(?:plus\s*|\+\s*)?(?:lines?|line|lain)/);
+  return m?.[1] ? Math.max(3, Math.min(parseInt(m[1], 10), 14500)) : null;
 }
 
 function isExplicitCodeRequest(q: string): boolean {
@@ -341,7 +343,14 @@ export function useLumoChat({ conversationId, initialMessages = [], onTitleUpdat
         latency_ms: 42,
         created_at: new Date().toISOString(),
       };
-      setMessageTree((prev) => [...prev, aNode]);
+      setMessageTree((prev) => [...prev, { ...aNode, content: "" }]);
+      const step = Math.max(18, Math.ceil(reply.length / 28));
+      for (let i = step; i < reply.length; i += step) {
+        await new Promise((r) => setTimeout(r, 22));
+        const sl = reply.slice(0, i);
+        setMessageTree((prev) => prev.map((m) => (m.id === aId ? { ...m, content: sl } : m)));
+      }
+      setMessageTree((prev) => prev.map((m) => (m.id === aId ? { ...m, content: reply } : m)));
       setActiveLeafId(aId);
       if (onTitleUpdated) onTitleUpdated(content.slice(0, 36));
       setIsStreaming(false);

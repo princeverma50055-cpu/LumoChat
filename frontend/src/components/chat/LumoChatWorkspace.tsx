@@ -5,10 +5,10 @@ import { ChatMessageNode, useLumoChat } from "../../hooks/useLumoChat";
 import { BranchSelector } from "./BranchSelector";
 
 const MODELS = [
-  { id: "lumo-lite", name: "⚡ LUMO Lite", badge: "Fast", desc: "Lightweight & instant replies" },
-  { id: "lumo-pro", name: "✦ LUMO Pro", badge: "Balanced", desc: "Smart reasoning, search & code" },
-  { id: "lumo-pro-ultra", name: "🚀 LUMO Pro Ultra", badge: "Deep", desc: "Multi-module code & analysis" },
-  { id: "lumo-argon-ultra", name: "🔥 LUMO Argon Ultra", badge: "MAX POWER", desc: "Flagship Brain • 1000+ lines" },
+  { id: "lumo-lite", name: "⚡ LUMO Lite", badge: "Fast • 512 Tokens", desc: "Quick concise replies (Limited: 512 Tokens)" },
+  { id: "lumo-pro", name: "✦ LUMO Pro", badge: "Balanced • 4K Tokens", desc: "Detailed reasoning, stories & code (4,096 Tokens)" },
+  { id: "lumo-pro-ultra", name: "🚀 LUMO Pro Ultra", badge: "Deep • 16K Tokens", desc: "Deep architecture & long stories (16,384 Tokens)" },
+  { id: "lumo-argon-ultra", name: "🔥 LUMO Argon Ultra", badge: "MAX POWER • ∞ UNLIMITED TOKENS", desc: "Most Powerful Brain • Unlimited Tokens (4k–14k+ lines)" },
 ];
 const THINKS = ["fast", "standard", "high"];
 const MODS = [
@@ -134,7 +134,7 @@ export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle
                     <BranchSelector currentMessage={msg} siblings={getSiblings(msg)} onSelectBranch={selectBranchNode} />
                   </div>
                 )}
-                <div className="whitespace-pre-wrap text-sm leading-relaxed text-white">{msg.content.replace(/\*\*/g, "")}</div>
+                <div className="whitespace-pre-wrap text-sm leading-relaxed text-white">{msg.content.replace(/\*\*/g, "")}{isStreaming && msg.role !== "user" && msg.id === activeBranch[activeBranch.length - 1]?.id && <span style={{ display: "inline-block", marginLeft: 8, padding: "2px 8px", borderRadius: 999, background: "#F97316", color: "#FFF", fontSize: 11, fontWeight: 800 }}>✦ Writing... █</span>}</div>
               </div>
             </div>
           ))}

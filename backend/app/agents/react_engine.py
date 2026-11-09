@@ -46,7 +46,52 @@ class SafeMathEvaluator:
             return float(cls.ALLOWED_OPS[type(node.op)](cls._eval_node(node.operand)))
         raise ValueError(f"Unsupported arithmetic syntax: {ast.dump(node)}")
 
+OFFICIAL_AGENT_PROFILES: Dict[str, Dict[str, Any]] = {
+    "research-agent": {
+        "name": "Research Agent",
+        "model_slug": "lumo-pro-ultra",
+        "tools": ["web_search", "library_rag", "memory_recall"],
+        "system_instructions": "Synthesize multi-source research with verified inline citations.",
+    },
+    "coding-agent": {
+        "name": "Coding Agent",
+        "model_slug": "lumo-pro-ultra",
+        "tools": ["python_sandbox", "calculator", "library_rag"],
+        "system_instructions": "Write, verify, and debug production-grade code in the isolated sandbox.",
+    },
+    "document-analyst": {
+        "name": "Document Analyst",
+        "model_slug": "lumo-pro",
+        "tools": ["library_rag", "calculator"],
+        "system_instructions": "Extract structured facts, tables, and summaries from uploaded documents.",
+    },
+    "planner-agent": {
+        "name": "Planner Agent",
+        "model_slug": "lumo-argon-ultra",
+        "tools": ["calculator", "memory_recall", "library_rag"],
+        "system_instructions": "Decompose complex projects into verifiable milestones and architecture plans.",
+    },
+    "web-research-agent": {
+        "name": "Web Research Agent",
+        "model_slug": "lumo-pro",
+        "tools": ["web_search"],
+        "system_instructions": "Fetch live web pages, verify facts, and cite canonical URLs.",
+    },
+}
+
+
 class LumoReActEngine:
+    SENSITIVE_ACTION_PATTERNS = [
+        re.compile(r"\b(?:rm\s+-rf|mkfs|dd\s+if=|shutdown|reboot|chmod\s+777|chown\s+root)\b", re.IGNORECASE),
+        re.compile(r"\b(?:DROP\s+TABLE|DROP\s+DATABASE|TRUNCATE\s+TABLE|DELETE\s+FROM\s+\w+\s*;)\b", re.IGNORECASE),
+        re.compile(r"(?:/etc/shadow|/etc/passwd|\.env\b|AWS_SECRET_ACCESS_KEY|PRIVATE_KEY)", re.IGNORECASE),
+    ]
+
+    @classmethod
+    def requires_human_approval(cls, action: str, action_input: str) -> bool:
+        combined = f"{action or ''} {action_input or ''}"
+        return any(pat.search(combined) for pat in cls.SENSITIVE_ACTION_PATTERNS)
+
     ACTION_PATTERN = re.compile(
         r"Thought:\s*(?P<thought>.*?)\s*Action:\s*(?P<action>[a-zA-Z0-9_]+)\s*Action Input:\s*(?P<input>.*)",
         re.DOTALL | re.IGNORECASE,
@@ -169,8 +214,11 @@ class LumoReActEngine:
                     )
                 )
             except Exception as exc:
-                logger.warning(f"Agent LLM call failed on step {step_idx} ({exc}); synthesizing fallback.")
-                llm_text = f"Thought: Providing direct offline answer for goal.\nFinal Answer: Completed analysis for: {goal}"
+                logger.warning(f"Agent LLM call failed on step {step_idx} ({exc}).")
+                llm_text = (
+                    f"Thought: Self-hosted inference backend is unavailable ({exc}).\n"
+                    f"Final Answer: [MODEL NOT CONFIGURED] Agent cannot complete multi-step reasoning for '{goal}' because no self-hosted inference server is reachable."
+                )
 
             thought, action, action_input, final_ans = self.parse_llm_step(llm_text)
 
@@ -190,6 +238,8 @@ class LumoReActEngine:
             # Execute requested tool if permitted
             if action not in allowed_set or action not in tool_map:
                 observation = f"Tool '{action}' is not enabled for this agent. Allowed: {sorted(allowed_set)}"
+            elif self.requires_human_approval(action, action_input or ""):
+                observation = f"[HUMAN APPROVAL REQUIRED] Blocked sensitive or destructive operation in tool '{action}'."
             else:
                 try:
                     observation = await tool_map[action](action_input or "")

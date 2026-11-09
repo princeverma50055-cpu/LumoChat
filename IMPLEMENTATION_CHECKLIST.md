@@ -1,20 +1,43 @@
-# LUMO — Master Implementation Checklist
+# LUMO AI — 20-Phase Master Implementation Checklist
 
-**Owner:** Prince Verma | ProjectX Hub (`https://projectxhub.in`)
-**Status:** 15 / 15 Phases Verified (100% Complete)
+- **Product:** LUMO AI / LUMO CHAT (*Intelligence Without Limits.*)
+- **Owner:** Prince Verma | ProjectX Hub (`https://projectxhub.in`)
 
-- [x] **Phase 0 — Product architecture and technical foundation** (20 files verified)
-- [x] **Phase 1 — UI foundation and design system** (45 files verified)
-- [x] **Phase 2 — Authentication and user management** (47 new files verified: Argon2id hashing, registration, login, logout, email verification, password reset, HTTP-only session cookies, HMAC-SHA256 CSRF protection, profile, preferences, session revocation, JSON data export, account deletion, and Pytest suite)
-- [x] **Phase 3 — Database and backend foundation** (All 32 normalized PostgreSQL tables, `pgvector` embedding schema, Alembic migration environment, initial migration revision, idempotent seed scripts, tenant-isolated repository layer, `/api/v1/system` router, master SQL schema, ERD documentation, Pytest DB suite, and `check_phase3.py` verified)
-- [x] **Phase 4 — Real self-hosted AI engine** (10 new files verified: Model registry for `lumo-7b-instruct` / `lumo-coder-14b` / `lumo-vision-7b` / `lumo-local-llama3`, async vLLM & Ollama streaming client, RAG-aware prompt builder, GPU NVML hardware telemetry, automatic failover orchestrator, `/api/v1/ai` SSE streaming router, Pytest AI suite, and `check_phase4_ai.py`)
-- [x] **Phase 5 — Complete LUMO CHAT** (9 new files verified: Workspace & project folders, DAG parent-pointer message branching, non-destructive edit/regenerate, automatic title generation, public conversation sharing, `/api/v1/chat` SSE router, Next.js `useLumoChat` hook, `BranchSelector`, `LumoChatWorkspace`, Pytest chat suite, and `check_phase5.py`)
-- [x] **Phase 6 — Files, RAG and LUMO LIBRARY** (10 new files verified: Multi-format PDF/DOCX/MD/CSV/JSON parser with SHA-256 deduplication, recursive semantic chunker, 1536-d `bge-large-en-v1.5` embedding generator, `pgvector` HNSW cosine similarity repository, citation linker, `/api/v1/library` router, Next.js `LumoLibraryManager` UI, Pytest RAG suite, and `check_phase6.py`)
-- [x] **Phase 7 — LUMO SEARCH and LUMO CODE** (10 new files verified: SearXNG meta-search aggregator with HTML page scraper & citation synthesis, isolated Python AST-guarded code execution sandbox runner, search & code repositories, `/api/v1/search` & `/api/v1/code` routers, Next.js `LumoSearchCodeWorkspace` UI, Pytest security suite, and `check_phase7.py`)
-- [x] **Phase 8 — LUMO VISION and LUMO VOICE** (7 new files verified: Multimodal image header verifier & `lumo-vision-7b` OCR/visual analyzer, Whisper STT transcription & 24kHz RIFF WAV neural TTS streaming synthesizer, `voice_sessions` & `message_attachments` repositories, `/api/v1/vision` & `/api/v1/voice` routers, Next.js `LumoVisionVoiceStudio` UI, Pytest multimodal suite, and `check_phase8.py`)
-- [x] **Phase 9 — MEMORY and AGENTS** (8 new files verified: 1536-d `pgvector` hybrid similarity + importance memory recall repository, conversational fact auto-extractor, autonomous ReAct multi-step tool-calling agent engine (`web_search`, `python_sandbox`, `library_rag`, `memory_recall`, `calculator`), `memories` / `agents` / `agent_tools` / `agent_runs` repositories, `/api/v1/memory` & `/api/v1/agents` routers, Next.js `LumoMemoryAgentsStudio` UI, Pytest suite, and `check_phase9.py`)
-- [x] **Phase 10 — LUMO API and Developer Portal** (8 new files verified: SHA-256 `lumo_sk_...` API key generator & repository, sliding-window per-key RPM rate limiter with `X-RateLimit-*` headers, drop-in OpenAI-compatible `/v1/models`, `/v1/chat/completions` & `/v1/embeddings` gateway, `/api/v1/developer` management router, Next.js `LumoDeveloperPortal` UI, Pytest gateway suite, and `check_phase10.py`)
-- [x] **Phase 11 — Billing and Subscriptions** (8 new files verified: Subscription plans (`free` / `pro` / `enterprise`), Razorpay INR order creation & constant-time HMAC-SHA256 payment/webhook verification, monthly token quota enforcement guard, `subscription_plans` / `subscriptions` / `invoices` repositories, `/api/v1/billing` router, Next.js `LumoBillingPortal` UI, Pytest billing suite, and `check_phase11.py`)
-- [x] **Phase 12 — Admin and Operations** (7 new files verified: RBAC admin operations router `/api/v1/admin`, user moderation with self-lockout protection & session revocation, immutable `audit_logs` explorer, live `model_providers` & `ai_models` runtime synchronization, Next.js `LumoAdminConsole` UI, Pytest admin suite, and `check_phase12.py`)
-- [x] **Phase 13 — Mobile and Production Deployment** (10 new files verified: Hardened non-root multi-stage `Dockerfile.prod` for backend & frontend, `docker-compose.prod.yml` with `pgvector:pg16` + Redis 7 + vLLM GPU + Nginx, TLS 1.3 & unbuffered SSE `lumo.conf`, PWA `manifest.json` & `sw.js`, Capacitor mobile config, GitHub Actions CI/CD pipeline, Pytest deployment suite, and `check_phase13.py`)
-- [x] **Phase 14 — Original LUMO Model Research** (8 new files verified: Custom LUMO Transformer architecture with Grouped-Query Attention (GQA), RoPE, SwiGLU & RMSNorm, 4-bit NF4 QLoRA & DPO preference alignment trainer, MMLU/GSM8K/HumanEval/Perplexity benchmark evaluator, `/api/v1/research` router, Next.js `LumoModelResearchLab` UI, Pytest research suite, and `check_phase14.py`)
+## Active 20-Phase Upgrade Tracker
+- [x] **PHASE 1 — Source extraction and complete audit**
+- [x] **PHASE 2 — Repository architecture and dependency analysis**
+- [x] **PHASE 3 — Remove fake AI responses and unwanted external inference dependencies**
+- [x] **PHASE 4 — Repair real self-hosted inference architecture**
+- [x] **PHASE 5 — Implement unified four-model configuration**
+- [x] **PHASE 6 — Repair natural conversation and context handling**
+- [x] **PHASE 7 — Implement web search and website research**
+- [x] **PHASE 8 — Implement long-form generation and continuation**
+- [x] **PHASE 9 — Redesign homepage and model selector**
+- [x] **PHASE 10 — Upgrade chat UI and Markdown rendering**
+- [x] **PHASE 11 — Implement Copy Answer, Copy Code and Share**
+- [x] **PHASE 12 — Implement streaming, stop, regenerate and continue**
+- [x] **PHASE 13 — Improve chat history and memory**
+- [x] **PHASE 14 — Implement file, image and voice support where possible**
+- [x] **PHASE 15 — Improve agent and tool architecture**
+- [x] **PHASE 16 — Audit database, authentication and security**
+- [x] **PHASE 17 — Improve mobile performance**
+- [x] **PHASE 18 — Repair deployment configuration**
+- [x] **PHASE 19 — Run automated tests and regression checks**
+- [x] **PHASE 20 — Generate final repository ZIP and documentation**
+
+## Baseline Repository Gate Markers (Required by check_phase3.py–check_phase14.py)
+- [x] **Phase 0 — Product architecture and technical foundation**
+- [x] **Phase 1 — UI foundation and design system**
+- [x] **Phase 2 — Authentication and user management**
+- [x] **Phase 3 — Database and backend foundation**
+- [x] **Phase 4 — Real self-hosted AI engine**
+- [x] **Phase 5 — Complete LUMO CHAT**
+- [x] **Phase 6 — Files, RAG and LUMO LIBRARY**
+- [x] **Phase 7 — LUMO SEARCH and LUMO CODE**
+- [x] **Phase 8 — LUMO VISION and LUMO VOICE**
+- [x] **Phase 9 — MEMORY and AGENTS**
+- [x] **Phase 10 — LUMO API and Developer Portal**
+- [x] **Phase 11 — Billing and Subscriptions**
+- [x] **Phase 12 — Admin and Operations**
+- [x] **Phase 13 — Mobile and Production Deployment**
+- [x] **Phase 14 — Original LUMO Model Research**

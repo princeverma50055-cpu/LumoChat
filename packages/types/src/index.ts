@@ -182,3 +182,29 @@ export interface PlatformHealthSummary {
   inferenceBackend: "llama_cpp" | "ollama" | "vllm" | "unconfigured";
   subsystems: Record<LumoModuleId | "billing" | "database", SubsystemHealthReport>;
 }
+
+export type LumoOfficialModelId = "lumo-lite" | "lumo-pro" | "lumo-pro-ultra" | "lumo-argon-ultra";
+export type LumoThinkingMode = "fast" | "standard" | "high";
+
+export interface LumoOfficialModelProfile {
+  id: LumoOfficialModelId;
+  displayName: string;
+  maxOutputTokens: number;
+  targetLines: number;
+  contextWindow: number;
+  allowedThinkingModes: readonly LumoThinkingMode[];
+  defaultThinkingMode: LumoThinkingMode;
+  checkpointMapping: string;
+  modelVersion: string;
+  inferenceBackend: "llama_cpp" | "vllm";
+  hardwareRequirements: string;
+  unlimitedProductMode: boolean;
+  supportsChunkContinuation: boolean;
+}
+
+export const LUMO_OFFICIAL_MODELS: readonly LumoOfficialModelProfile[] = [
+  { id: "lumo-lite", displayName: "⚡ LUMO Lite", maxOutputTokens: 512, targetLines: 60, contextWindow: 32768, allowedThinkingModes: ["fast"], defaultThinkingMode: "fast", checkpointMapping: "Qwen/Qwen2.5-7B-Instruct", modelVersion: "2.5.0", inferenceBackend: "vllm", hardwareRequirements: "1x 16GB VRAM GPU", unlimitedProductMode: false, supportsChunkContinuation: false },
+  { id: "lumo-pro", displayName: "✦ LUMO Pro", maxOutputTokens: 4096, targetLines: 1500, contextWindow: 65536, allowedThinkingModes: ["fast", "standard", "high"], defaultThinkingMode: "standard", checkpointMapping: "Qwen/Qwen2.5-14B-Instruct", modelVersion: "2.5.0", inferenceBackend: "vllm", hardwareRequirements: "1x 24GB VRAM GPU", unlimitedProductMode: false, supportsChunkContinuation: false },
+  { id: "lumo-pro-ultra", displayName: "🚀 LUMO Pro Ultra", maxOutputTokens: 16384, targetLines: 5000, contextWindow: 131072, allowedThinkingModes: ["standard", "high"], defaultThinkingMode: "high", checkpointMapping: "Qwen/Qwen2.5-72B-Instruct", modelVersion: "2.5.0", inferenceBackend: "vllm", hardwareRequirements: "2x 80GB VRAM GPU", unlimitedProductMode: false, supportsChunkContinuation: true },
+  { id: "lumo-argon-ultra", displayName: "🔥 LUMO Argon Ultra", maxOutputTokens: 32768, targetLines: 14500, contextWindow: 131072, allowedThinkingModes: ["high"], defaultThinkingMode: "high", checkpointMapping: "Qwen/Qwen2.5-72B-Instruct (Shared 72B + Continuation)", modelVersion: "2.5.0-ultra", inferenceBackend: "vllm", hardwareRequirements: "2x-4x 80GB VRAM GPU", unlimitedProductMode: true, supportsChunkContinuation: true },
+] as const;

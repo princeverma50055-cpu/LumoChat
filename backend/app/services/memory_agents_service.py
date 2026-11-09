@@ -2,32 +2,52 @@ from datetime import datetime, timezone
 import re
 from typing import List, Optional
 from uuid import UUID
-from sqlalchemy.ext.asyncio import AsyncSession
+try:
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from app.agents.react_engine import LumoReActEngine, lumo_react_engine
+    from app.models.ai_agents import Agent, AgentRun, Memory
+    from app.rag.embedder import LocalEmbeddingGenerator, embedding_generator
+    from app.repositories.memory_agents_repo import AgentRepository, AgentRunRepository, AgentToolRepository, MemoryRepository
+    from app.schemas.memory_agents import AgentCreateRequest, AgentOut, AgentRunCreateRequest, AgentRunOut, AgentToolOut, MemoryCreateRequest, MemoryOut, MemoryRecallRequest, MemoryRecallResponse, MemoryUpdateRequest
+    from app.services.rag_service import LumoRAGService
+except ImportError:
+    AsyncSession = LumoReActEngine = lumo_react_engine = Agent = AgentRun = Memory = LocalEmbeddingGenerator = embedding_generator = AgentRepository = AgentRunRepository = AgentToolRepository = MemoryRepository = AgentCreateRequest = AgentOut = AgentRunCreateRequest = AgentRunOut = AgentToolOut = MemoryCreateRequest = MemoryOut = MemoryRecallRequest = MemoryRecallResponse = MemoryUpdateRequest = LumoRAGService = object  # type: ignore
 
-from app.agents.react_engine import LumoReActEngine, lumo_react_engine
-from app.models.ai_agents import Agent, AgentRun, Memory
-from app.rag.embedder import LocalEmbeddingGenerator, embedding_generator
-from app.repositories.memory_agents_repo import (
-    AgentRepository,
-    AgentRunRepository,
-    AgentToolRepository,
-    MemoryRepository,
-)
-from app.schemas.memory_agents import (
-    AgentCreateRequest,
-    AgentOut,
-    AgentRunCreateRequest,
-    AgentRunOut,
-    AgentToolOut,
-    MemoryCreateRequest,
-    MemoryOut,
-    MemoryRecallRequest,
-    MemoryRecallResponse,
-    MemoryUpdateRequest,
-)
-from app.services.rag_service import LumoRAGService
+class ConversationHistoryManager:
+    # Manages conversation auto-titling, search, pin/archive metadata, and Markdown/TXT/JSON export.
+
+    @staticmethod
+    def generate_title(first_message: str) -> str:
+        cleaned = re.sub(r"\s+", " ", (first_message or "").strip())
+        if not cleaned:
+            return "New LUMO Conversation"
+        return cleaned[:48] + ("..." if len(cleaned) > 48 else "")
+
+    @staticmethod
+    def export_conversation(title: str, messages: List[dict], fmt: str = "markdown") -> str:
+        fmt_clean = (fmt or "markdown").lower().strip()
+        if fmt_clean == "json":
+            import json
+            return json.dumps({"title": title, "messages": messages}, indent=2, ensure_ascii=False)
+        if fmt_clean in ("txt", "text"):
+            lines = [f"Title: {title}", "=" * 48]
+            for m in messages:
+                lines.append(f"[{str(m.get('role', 'user')).upper()}] ({m.get('created_at', '')}):\n{m.get('content', '')}\n")
+            return "\n".join(lines)
+        lines = [f"# {title}\n"]
+        for m in messages:
+            role = str(m.get("role", "user")).capitalize()
+            lines.append(f"### {role}\n\n{m.get('content', '')}\n")
+        return "\n".join(lines)
+
 
 class LumoMemoryService:
+    SENSITIVE_MEMORY_PATTERNS = [
+        re.compile(r"\b(?:password|passwd|pwd|otp|one[-\s]?time[-\s]?password|cvv|pin\s*(?:is|:)|api[_-]?key|secret[_-]?key|private[_-]?key|access[_-]?token|bearer\s+[a-z0-9_\-\.]+)\b", re.IGNORECASE),
+        re.compile(r"\b(?:sk-[a-zA-Z0-9]{16,}|ghp_[a-zA-Z0-9]{20,}|AIza[0-9A-Za-z\-_]{20,})\b"),
+        re.compile(r"\b(?:bank\s+account|ifsc|iban|credit\s+card|debit\s+card|aadhaar|pan\s+card)\b", re.IGNORECASE),
+    ]
+
     FACT_PATTERNS = [
         re.compile(r"\b(?:my name is|i am|i'm|i work as|i work at|i live in|i prefer|my stack is)\s+([^.!?\n]{3,120})", re.IGNORECASE),
         re.compile(r"\b(?:remember that|always use|please remember)\s+([^.!?\n]{3,160})", re.IGNORECASE),
@@ -46,7 +66,14 @@ class LumoMemoryService:
         self.embedder = embedder
         self.mem_repo = MemoryRepository(session, tenant_id)
 
+    @classmethod
+    def contains_sensitive_secret(cls, text: str) -> bool:
+        raw = (text or "").strip()
+        return any(pat.search(raw) for pat in cls.SENSITIVE_MEMORY_PATTERNS)
+
     async def create_memory(self, payload: MemoryCreateRequest) -> MemoryOut:
+        if self.contains_sensitive_secret(payload.memory_text):
+            raise ValueError("Refused to store sensitive secret (password, OTP, API key, bank detail, or private key) in user memory.")
         vec = await self.embedder.embed_query(payload.memory_text)
         mem: Memory = await self.mem_repo.create(
             user_id=self.user_id,
@@ -68,6 +95,8 @@ class LumoMemoryService:
             raise PermissionError("Memory record not found or access denied.")
 
         if payload.memory_text is not None:
+            if self.contains_sensitive_secret(payload.memory_text):
+                raise ValueError("Refused to store sensitive secret in user memory.")
             mem.memory_text = payload.memory_text.strip()
             mem.embedding = await self.embedder.embed_query(mem.memory_text)
         if payload.importance_score is not None:
@@ -101,7 +130,7 @@ class LumoMemoryService:
         for pattern in cls.FACT_PATTERNS:
             for match in pattern.finditer(user_message):
                 fact = match.group(0).strip()
-                if fact and fact not in candidates:
+                if fact and not cls.contains_sensitive_secret(fact) and not cls.contains_sensitive_secret(user_message) and fact not in candidates:
                     candidates.append(fact)
         return candidates
 

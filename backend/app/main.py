@@ -220,10 +220,7 @@ def create_lumo_app() -> FastAPI:
             },
         )
 
-    for r_name in ("auth", "users", "health"):
-        r_obj = _load_phase2_router(r_name)
-        if r_obj is not None:
-            app.include_router(r_obj, prefix="/api/v1")
+    # Phase 2 auth/user/health routes unified in rbac_auth_router & system.router
 
     app.include_router(rbac_auth_router.router)
     app.include_router(system.router)

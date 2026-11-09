@@ -16,15 +16,28 @@ class ParsedDocument:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 class MultiFormatDocumentParser:
+    MAX_UPLOAD_BYTES = 25 * 1024 * 1024
     SUPPORTED_TEXT_EXTENSIONS = {
-        ".md", ".txt", ".py", ".ts", ".tsx", ".js", ".sql", ".yaml", ".yml", ".html", ".css"
+        ".md", ".txt", ".py", ".ts", ".tsx", ".js", ".jsx", ".sql", ".yaml", ".yml",
+        ".html", ".css", ".sh", ".bash", ".java", ".c", ".cpp", ".go", ".rs", ".php",
+        ".rb", ".toml", ".ini", ".xml", ".env.example"
     }
+
+    @staticmethod
+    def sanitize_filename(filename: str) -> str:
+        base = Path(filename or "document.txt").name
+        cleaned = "".join(ch if (ch.isalnum() or ch in "._-") else "_" for ch in base)
+        return cleaned[:120] or "document.txt"
+
 
     def parse_bytes(
         self, filename: str, raw_bytes: bytes, mime_type: str = "application/octet-stream"
     ) -> ParsedDocument:
         if not raw_bytes:
             raise ValueError("Uploaded file is empty.")
+        if len(raw_bytes) > self.MAX_UPLOAD_BYTES:
+            raise ValueError(f"File exceeds maximum allowed size of {self.MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
+        filename = self.sanitize_filename(filename)
 
         size_bytes = len(raw_bytes)
         content_hash = hashlib.sha256(raw_bytes).hexdigest()

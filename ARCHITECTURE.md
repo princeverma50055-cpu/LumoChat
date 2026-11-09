@@ -1,50 +1,17 @@
-# LUMO — Master System Architecture
+# LUMO AI — System Architecture (Verified Phase 1)
 
-**Product:** LUMO (`LUMO CHAT`, `LUMO SEARCH`, `LUMO CODE`, `LUMO VISION`, `LUMO VOICE`, `LUMO STUDIO`, `LUMO MEMORY`, `LUMO AGENTS`, `LUMO LIBRARY`, `LUMO API`)  
-**Parent Organization:** ProjectX Hub (`https://projectxhub.in`)  
-**Founder & Owner:** Prince Verma  
+- **Product:** LUMO AI / LUMO CHAT (*Intelligence Without Limits.*)
+- **Owner:** Prince Verma | ProjectX Hub (`https://projectxhub.in`)
 
----
-
-## 1. High-Level Topology
-
-```text
-                        +---------------------------------------+
-                        |       Clients (Browser / Mobile)      |
-                        |  Web | Admin | Developer | Capacitor  |
-                        +-------------------+-------------------+
-                                            | HTTPS / WSS / SSE
-                                            v
-                        +---------------------------------------+
-                        |         Nginx Reverse Proxy           |
-                        |  TLS Termination, Rate Limit, Unbuf   |
-                        +---------+-------------------+---------+
-                                  |                   |
-          +-----------------------+                   +-----------------------+
-          v                                                                   v
-+--------------------+                                              +--------------------+
-| Next.js Frontends  |                                              |  FastAPI Core API  |
-| - apps/web         |                                              |   (services/api)   |
-| - apps/admin       |                                              | - Auth (Argon2id)  |
-| - apps/developer   |                                              | - RBAC & Sessions  |
-+--------------------+                                              | - /v1/* Public API |
-                                                                    | - Billing Webhooks |
-                                                                    +---------+----------+
-                                                                              |
-              +-------------------------------+-------------------------------+-------------------------------+
-              |                               |                               |                               |
-              v                               v                               v                               v
-+---------------------------+   +---------------------------+   +---------------------------+   +---------------------------+
-|   PostgreSQL 16 + pgvec   |   |          Redis 7          |   |    AI Orchestrator Svc    |   |   Subsystem Microservices |
-| - 32 Normalized Tables    |   | - Rate Limits             |   | (services/ai-orchestrator)|   | - services/search (SearX) |
-| - HNSW Vector Indexes     |   | - SSE Cancel Signals      |   | - Model Registry & Health |   | - services/vision (OCR)   |
-| - Strict User Isolation   |   | - Worker Job Queues       |   | - Context Window Manager  |   | - services/voice (STT/TTS)|
-+---------------------------+   +---------------------------+   +-------------+-------------+   | - services/worker (RAG)   |
-                                                                              |                 +---------------------------+
-                                                                              v
-                                                                +---------------------------+
-                                                                | Self-Hosted Model Server  |
-                                                                | - llama.cpp (CPU/GPU GGUF)|
-                                                                | - Ollama (Local Dev)      |
-                                                                | - vLLM (Prod GPU Cluster) |
-                                                                +---------------------------+
+## 1. Service Boundaries
+1. **Frontend (`apps/web` — Next.js 15 App Router on Vercel):**
+   - Renders the black/charcoal & orange-accent mobile-first UI, four-model selector, Markdown/code viewer, and message actions.
+   - Must never run GPU inference on Vercel, evaluate math via `Function()`, or call third-party proxies (`pollinations.ai`, OpenAI, Gemini, Groq, OpenRouter).
+2. **Core API (`backend/app/main.py` — FastAPI):**
+   - Handles Argon2id authentication, HTTP-only session cookies, CSRF validation, DAG conversation persistence, chunked generation sessions, and `/v1/*` API keys.
+3. **Self-Hosted AI Inference (`backend/app/ai/client.py` & `orchestrator.py`):**
+   - Connects exclusively to self-hosted open-weight model servers (`llama.cpp` or `vLLM`) and marks models `BLOCKED` / `MODEL NOT CONFIGURED` honestly when offline.
+4. **Search & Website Research (`backend/app/search/engine.py`):**
+   - Queries self-hosted SearXNG (`LUMO_SEARXNG_URL`) and performs SSRF-guarded HTTP readability extraction for public domains (including `https://projectxhub.in`).
+5. **Database (`Neon PostgreSQL` + `pgvector`):**
+   - Backend-only `DATABASE_URL` persistence for users, sessions, conversations, messages, memories, documents, and audit logs.

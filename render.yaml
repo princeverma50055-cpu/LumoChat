@@ -30,3 +30,9 @@ services:
         value: "true"
       - key: COOKIE_SAMESITE
         value: "none"
+      - key: LUMO_INFERENCE_PROVIDER
+        value: "vllm"
+      - key: LUMO_INFERENCE_BASE_URL
+        sync: false
+      - key: LUMO_SEARXNG_BASE_URL
+        sync: false

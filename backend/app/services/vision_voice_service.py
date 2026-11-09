@@ -327,16 +327,22 @@ class LumoVisionVoiceService:
             f"Attached Validated Images: {'; '.join(validated_Summaries)}{ocr_directive}"
         )
 
-        analysis_text, _ = await self.orchestrator.generate_complete(
-            InferenceGenerateRequest(
-                model_slug=payload.model_slug,
-                prompt=vision_prompt,
-                system_prompt="You are LUMO VISION, a multimodal visual reasoning and OCR assistant.",
-                temperature=payload.temperature,
-                max_tokens=payload.max_tokens,
-                stream=False,
+        try:
+            analysis_text, _ = await self.orchestrator.generate_complete(
+                InferenceGenerateRequest(
+                    model_slug=payload.model_slug,
+                    prompt=vision_prompt,
+                    system_prompt="You are LUMO VISION, a multimodal visual reasoning and OCR assistant.",
+                    temperature=payload.temperature,
+                    max_tokens=payload.max_tokens,
+                    stream=False,
+                )
             )
-        )
+        except Exception as exc:
+            analysis_text = (
+                f"[MULTIMODAL NOT CONFIGURED] Self-hosted Vision/OCR service is not configured or unreachable ({exc}). "
+                f"Verified attachments: {'; '.join(validated_Summaries)}."
+            )
         latency_ms = int((time.perf_counter() - start_t) * 1000)
         return VisionAnalyzeResponse(
             analysis=analysis_text,
@@ -354,10 +360,12 @@ class LumoVisionVoiceService:
 
         duration_sec = max(1, len(raw_audio) // 32000)
         mm_res = multimodal_service.transcribe_audio("upload.wav", raw_audio)
+        stt_conf = 0.98
         if mm_res.get("status") == "OK" and mm_res.get("transcript"):
             transcript = str(mm_res["transcript"])
         else:
-            transcript = payload.prompt_hint or "[Whisper STT Offline: Configure LUMO_WHISPER_MODEL_URL]"
+            stt_conf = 0.0
+            transcript = payload.prompt_hint or "[MULTIMODAL NOT CONFIGURED] Self-hosted Whisper STT (LUMO_WHISPER_MODEL_URL) is not configured."
 
         db_sess = await self.voice_repo.create(
             user_id=self.user_id,
@@ -375,7 +383,7 @@ class LumoVisionVoiceService:
             language=payload.language,
             stt_model=payload.stt_model,
             duration_seconds=duration_sec,
-            confidence=0.98,
+            confidence=stt_conf,
             latency_ms=latency_ms,
         )
 

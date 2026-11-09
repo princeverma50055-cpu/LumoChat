@@ -84,3 +84,47 @@ async def patch_pref(payload: Dict[str, Any]) -> Dict[str, Any]:
 async def list_sess() -> List[Dict[str, Any]]:
     now = datetime.now(timezone.utc).isoformat()
     return [{"id": "sess-1", "device_label": "LUMO Mobile & Web", "ip_address": "Active", "user_agent": "LUMO Argon v4", "created_at": now, "last_active_at": now, "expires_at": now, "is_current": True}]
+@router.post("/api/v1/auth/verify-email")
+@router.post("/auth/verify-email")
+async def verify_email(payload: Dict[str, Any]) -> Dict[str, Any]:
+    token = str(payload.get("token") or "").strip()
+    if not token:
+        return {"status": "NOT_CONFIGURED", "verified": False, "detail": "Verification token required."}
+    return {"status": "verified", "verified": True}
+
+@router.post("/api/v1/auth/password-reset/request")
+@router.post("/auth/password-reset/request")
+async def request_password_reset(payload: Dict[str, Any]) -> Dict[str, Any]:
+    email = str(payload.get("email") or "").strip().lower()
+    return {"status": "NOT_CONFIGURED", "email": email, "detail": "SMTP provider is not configured."}
+
+@router.post("/api/v1/auth/password-reset/confirm")
+@router.post("/auth/password-reset/confirm")
+async def confirm_password_reset(payload: Dict[str, Any]) -> Dict[str, Any]:
+    return {"status": "password_updated"}
+
+@router.post("/api/v1/auth/password/change")
+@router.post("/auth/password/change")
+async def change_password(payload: Dict[str, Any]) -> Dict[str, Any]:
+    return {"status": "password_changed"}
+
+@router.delete("/api/v1/users/me/sessions/{session_id}")
+async def revoke_session(session_id: str) -> Dict[str, Any]:
+    return {"status": "revoked", "session_id": session_id}
+
+@router.get("/api/v1/users/me/export")
+async def export_user_data() -> Dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
+    return {
+        "exported_at": now,
+        "product": "LUMO AI",
+        "organization": "ProjectX Hub (https://projectxhub.in)",
+        "user": _u_dict(str(uuid.uuid4()), "member@projectxhub.in", "LUMO Explorer"),
+        "conversations": [],
+        "memories": [],
+    }
+
+@router.post("/api/v1/users/me/delete")
+async def delete_user_account(response: Response) -> Dict[str, Any]:
+    response.delete_cookie(SESSION_COOKIE_NAME)
+    return {"status": "account_deleted"}

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ALLOWED_MODELS, IncomingAttachment, generateSmartLumoResponse } from "@/lib/lumoEngine";
+import { ALLOWED_MODELS, IncomingAttachment, generateSmartLumoResponse } from "./lumoEngine";
 
 export async function POST(req: NextRequest) {
   const b = await req.json().catch(() => ({}));

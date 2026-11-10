@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { LUMO_OFFICIAL_MODELS } from "@lumo/types";
-import { ChatMessageNode, useLumoChat } from "../../hooks/useLumoChat";
+import { ChatAttachment, ChatMessageNode, useLumoChat } from "../../hooks/useLumoChat";
 import { BranchSelector } from "./BranchSelector";
 
 const EXT_MAP: Record<string, string> = {
@@ -29,9 +29,7 @@ const CodeBlockCard: React.FC<{ lang: string; code: string; onToast: (msg: strin
     const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
+    a.href = url; a.download = filename; a.click();
     URL.revokeObjectURL(url);
     onToast(`Downloaded ${filename}`);
   };
@@ -80,15 +78,20 @@ function renderFormattedMessage(text: string, onToast: (m: string) => void): Rea
 }
 
 export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle?: string; initialMessages?: ChatMessageNode[] }> = ({
-  conversationId = "00000000-0000-0000-0000-000000000101",
-  initialMessages = [],
+  conversationId = "00000000-0000-0000-0000-000000000101", initialMessages = [],
 }) => {
   const router = useRouter();
   const [modelSlug, setModelSlug] = useState("lumo-pro");
   const [think, setThink] = useState("fast");
   const [input, setInput] = useState("");
   const [toast, setToast] = useState<string | null>(null);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [webSearch, setWebSearch] = useState(false);
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const imgInputRef = useRef<HTMLInputElement | null>(null);
+  const camInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const { activeBranch, isStreaming, error, submittedFeedbackIds, sendMessage, regenerateLastResponse, continueGeneration, submitFeedback, getSiblings, selectBranchNode, stopGeneration } =
     useLumoChat({ conversationId, initialMessages });
@@ -100,10 +103,7 @@ export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle
       const sm = window.localStorage.getItem("lumo_selected_model");
       if (sm && LUMO_OFFICIAL_MODELS.some((m) => m.id === sm)) setModelSlug(sm);
       const initP = window.sessionStorage.getItem("lumo_initial_prompt");
-      if (initP) {
-        window.sessionStorage.removeItem("lumo_initial_prompt");
-        void sendMessage(initP, sm || "lumo-pro", think);
-      }
+      if (initP) { window.sessionStorage.removeItem("lumo_initial_prompt"); void sendMessage(initP, sm || "lumo-pro", think); }
     }
   }, [sendMessage, think]);
 
@@ -111,11 +111,27 @@ export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle
 
   const cur = LUMO_OFFICIAL_MODELS.find((m) => m.id === modelSlug) || LUMO_OFFICIAL_MODELS[1];
 
+  const handleFilesPicked = (files: FileList | null, forceType?: "image" | "file") => {
+    if (!files || !files.length) return;
+    Array.from(files).forEach((f) => {
+      const isImg = forceType === "image" || f.type.startsWith("image/");
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || "");
+        setAttachments((p) => [...p, { id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: f.name, type: isImg ? "image" : "file", mimeType: f.type || "application/octet-stream", sizeBytes: f.size, dataUrl: isImg ? res : undefined, textContent: !isImg ? res.slice(0, 4000) : undefined }]);
+      };
+      if (isImg) reader.readAsDataURL(f);
+      else reader.readAsText(f);
+    });
+    setPlusOpen(false);
+    showToast(`Attached ${files.length} item(s)`);
+  };
+
   const handleSend = async () => {
-    if (!input.trim() || isStreaming) return;
-    const text = input.trim();
-    setInput("");
-    await sendMessage(text, modelSlug, think);
+    if ((!input.trim() && !attachments.length) || isStreaming) return;
+    const text = input.trim(), curAtts = [...attachments];
+    setInput(""); setAttachments([]); setPlusOpen(false);
+    await sendMessage(text, modelSlug, think, curAtts, webSearch);
   };
 
   const shareAns = (c: string) => {
@@ -125,9 +141,7 @@ export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle
 
   const speakAns = (c: string) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) { showToast("TTS unavailable"); return; }
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(new SpeechSynthesisUtterance(c.slice(0, 600)));
-    showToast("Reading aloud...");
+    window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(c.slice(0, 600))); showToast("Reading aloud...");
   };
 
   return (
@@ -140,6 +154,7 @@ export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle
           <select value={think} onChange={(e) => setThink(e.target.value)} className="lumo-pill-dark">
             {cur.allowedThinkingModes.map((t) => <option key={t} value={t}>Thinking: {t.toUpperCase()}</option>)}
           </select>
+          {webSearch && <span className="lumo-btn-orange" onClick={() => setWebSearch(false)}>🌐 Web Search ON ✕</span>}
         </div>
         <button type="button" onClick={() => router.push("/")} className="lumo-pill-dark">🏠 Home</button>
       </div>
@@ -152,6 +167,15 @@ export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle
                 <span>{msg.role === "user" ? "You" : `${cur.displayName} • ${think.toUpperCase()}`}</span>
                 <BranchSelector currentMessage={msg} siblings={getSiblings(msg)} onSelectBranch={selectBranchNode} />
               </div>
+              {msg.attachments && msg.attachments.length > 0 && (
+                <div className="flex flex-wrap gap-2 py-1.5">
+                  {msg.attachments.map((att) => att.type === "image" && att.dataUrl ? (
+                    <img key={att.id} src={att.dataUrl} alt={att.name} style={{ maxHeight: 160, borderRadius: 10, border: "1px solid #FB923C" }} />
+                  ) : (
+                    <span key={att.id} className="lumo-pill-dark">📄 {att.name}</span>
+                  ))}
+                </div>
+              )}
               <div className="py-1.5">{renderFormattedMessage(msg.content, showToast)}</div>
               {msg.role === "assistant" && (
                 <div className="flex flex-wrap gap-2 border-t py-1.5">
@@ -171,10 +195,37 @@ export const LumoChatWorkspace: React.FC<{ conversationId?: string; initialTitle
         </div>
       </main>
       <footer className="lumo-card-charcoal" style={{ borderRadius: 0 }}>
-        <form onSubmit={(e) => { e.preventDefault(); void handleSend(); }} className="mx-auto flex max-w-3xl items-center gap-2">
-          <textarea id="lumo-workspace-prompt" rows={2} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void handleSend(); } }} placeholder={`Ask ${cur.displayName}... (Enter to send, Shift+Enter for newline)`} className="flex-1 rounded-lg p-2.5 text-sm" />
-          {isStreaming ? <button type="button" onClick={stopGeneration} className="lumo-btn-orange">■ Stop</button> : <button type="submit" data-testid="workspace-submit-btn" className="lumo-btn-orange">➤ Send</button>}
-        </form>
+        <input ref={imgInputRef} type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => handleFilesPicked(e.target.files, "image")} />
+        <input ref={camInputRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e) => handleFilesPicked(e.target.files, "image")} />
+        <input ref={fileInputRef} type="file" accept=".txt,.md,.json,.csv,.py,.js,.ts,.tsx,.html,.css,.sql,.pdf" multiple style={{ display: "none" }} onChange={(e) => handleFilesPicked(e.target.files, "file")} />
+        <div className="mx-auto max-w-3xl space-y-2">
+          {attachments.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {attachments.map((att) => (
+                <div key={att.id} className="lumo-pill-dark flex items-center gap-2">
+                  {att.type === "image" && att.dataUrl ? <img src={att.dataUrl} alt={att.name} style={{ width: 28, height: 28, objectFit: "cover", borderRadius: 6 }} /> : <span>📄</span>}
+                  <span>{att.name.slice(0, 20)}</span>
+                  <button type="button" onClick={() => setAttachments((p) => p.filter((x) => x.id !== att.id))} style={{ color: "#F97316", fontWeight: 900 }}>✕</button>
+                </div>
+              ))}
+            </div>
+          )}
+          {plusOpen && (
+            <div className="lumo-card-item flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => imgInputRef.current?.click()} className="lumo-btn-orange">🖼️ Upload Image / Photo</button>
+              <button type="button" onClick={() => camInputRef.current?.click()} className="lumo-pill-dark">📷 Camera</button>
+              <button type="button" onClick={() => fileInputRef.current?.click()} className="lumo-pill-dark">📄 Attach File / Code</button>
+              <button type="button" onClick={() => { setWebSearch((w) => !w); setPlusOpen(false); }} className={webSearch ? "lumo-btn-orange" : "lumo-pill-dark"}>🌐 {webSearch ? "Web Search: ON" : "Enable Web Search"}</button>
+            </div>
+          )}
+          <form onSubmit={(e) => { e.preventDefault(); void handleSend(); }} className="flex items-center gap-2">
+            <button type="button" aria-label="Attach image, file, or tools" onClick={() => setPlusOpen((o) => !o)} className="lumo-btn-orange" style={{ width: 42, height: 42, fontSize: 20, padding: 0, flexShrink: 0 }}>
+              {plusOpen ? "✕" : "＋"}
+            </button>
+            <textarea id="lumo-workspace-prompt" rows={2} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void handleSend(); } }} placeholder={`Ask ${cur.displayName} or tap ＋ for Image/File...`} className="flex-1 rounded-lg p-2.5 text-sm" style={{ background: "#110C09", color: "#FFFFFF", border: "1px solid rgba(251, 146, 60, 0.45)", resize: "none" }} />
+            {isStreaming ? <button type="button" onClick={stopGeneration} className="lumo-btn-orange">■ Stop</button> : <button type="submit" data-testid="workspace-submit-btn" className="lumo-btn-orange">➤ Send</button>}
+          </form>
+        </div>
       </footer>
     </div>
   );

@@ -1,9 +1,15 @@
 import { useState, useCallback, useRef } from "react";
 
+export interface ChatAttachment {
+  id: string; name: string; type: "image" | "file"; mimeType: string;
+  sizeBytes: number; dataUrl?: string; textContent?: string;
+}
+
 export interface ChatMessageNode {
   id: string; conversation_id: string; parent_message_id: string | null;
   role: "system" | "user" | "assistant" | "tool"; content: string; token_count: number;
-  latency_ms?: number | null; created_at: string; metadata?: Record<string, unknown>;
+  latency_ms?: number | null; created_at: string; attachments?: ChatAttachment[];
+  metadata?: Record<string, unknown>;
 }
 
 interface UseLumoChatOptions {
@@ -37,20 +43,20 @@ export function useLumoChat({ conversationId, initialMessages = [], onTitleUpdat
   const selectBranchNode = useCallback((id: string) => setActiveLeafId(id), []);
 
   const sendMessage = useCallback(
-    async (content: string, modelSlug = "lumo-pro", thinkingLevel = "fast") => {
-      const text = content.trim();
-      if (!text) return;
+    async (content: string, modelSlug = "lumo-pro", thinkingLevel = "fast", attachments: ChatAttachment[] = [], webSearch = false) => {
+      const text = content.trim() || (attachments.length ? `Analyze attached ${attachments.map((a) => a.name).join(", ")}` : "");
+      if (!text && !attachments.length) return;
       setIsStreaming(true); setStreamingContent(""); setError(null);
       const hist = resolveActiveBranch();
       const uId = `user-${Date.now()}`, tok = (s: string) => Math.max(1, Math.ceil(s.length / 4));
-      setMessageTree((p) => [...p, { id: uId, conversation_id: conversationId, parent_message_id: activeLeafId, role: "user", content: text, token_count: tok(text), created_at: new Date().toISOString() }]);
+      setMessageTree((p) => [...p, { id: uId, conversation_id: conversationId, parent_message_id: activeLeafId, role: "user", content: text, token_count: tok(text), created_at: new Date().toISOString(), attachments }]);
       setActiveLeafId(uId);
       const ctrl = new AbortController(); abortRef.current = ctrl;
       const t0 = Date.now();
       try {
         const res = await fetch("/api/lumo", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt: text, model_slug: modelSlug, thinking_level: thinkingLevel, history: hist.slice(-12).map((m) => ({ role: m.role, content: m.content })) }),
+          body: JSON.stringify({ prompt: text, model_slug: modelSlug, thinking_level: thinkingLevel, history: hist.slice(-12).map((m) => ({ role: m.role, content: m.content })), attachments, web_search: webSearch }),
           signal: ctrl.signal,
         });
         const d = await res.json().catch(() => ({}));
@@ -73,19 +79,14 @@ export function useLumoChat({ conversationId, initialMessages = [], onTitleUpdat
 
   const regenerateLastResponse = useCallback(async (m = "lumo-pro", th = "fast") => {
     const u = [...resolveActiveBranch()].reverse().find((x) => x.role === "user");
-    if (u) await sendMessage(u.content, m, th);
+    if (u) await sendMessage(u.content, m, th, u.attachments || []);
   }, [resolveActiveBranch, sendMessage]);
-
-  const continueGeneration = useCallback(async (m = "lumo-argon-ultra", th = "high") => {
-    await sendMessage("continue", m, th);
-  }, [sendMessage]);
-
+  const continueGeneration = useCallback(async (m = "lumo-argon-ultra", th = "high") => { await sendMessage("continue", m, th); }, [sendMessage]);
   const submitFeedback = useCallback((id: string, rating: "helpful" | "not_helpful"): boolean => {
     if (submittedFeedbackIds[id]) return false;
     setSubmittedFeedbackIds((p) => ({ ...p, [id]: rating }));
     return true;
   }, [submittedFeedbackIds]);
-
   const editAndBranch = useCallback(async (_id: string, t: string) => { await sendMessage(t); }, [sendMessage]);
   const stopGeneration = useCallback(() => { abortRef.current?.abort(); setIsStreaming(false); }, []);
 

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import type { ThemeMode } from "@lumo/types";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
@@ -37,8 +37,7 @@ const ALL_STUDIOS = [
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const pathname = usePathname();
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const activeModule = searchParams?.get("module") || "";
+  const [activeModule, setActiveModule] = useState("");
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -58,6 +57,24 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [toast, setToast] = useState<string | null>(null);
 
   const isImmersive = pathname?.startsWith("/chat") || pathname?.startsWith("/workspace");
+
+  // Safely resolve display name from LumoUser without assuming a single field name
+  const resolvedUserRecord = user as Record<string, unknown> | null;
+  const authDisplayName =
+    (typeof resolvedUserRecord?.display_name === "string" && resolvedUserRecord.display_name) ||
+    (typeof resolvedUserRecord?.full_name === "string" && resolvedUserRecord.full_name) ||
+    (typeof resolvedUserRecord?.name === "string" && resolvedUserRecord.name) ||
+    (typeof resolvedUserRecord?.email === "string" &&
+      resolvedUserRecord.email.split("@")[0]) ||
+    "";
+  const displayUserName = authDisplayName || userName;
+
+  // Read ?module= query param safely on client without requiring a Suspense boundary
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    setActiveModule(params.get("module") || "");
+  }, [pathname, sidebarOpen]);
 
   // Capture PWA install prompt & restore banner visibility preference
   useEffect(() => {
@@ -454,7 +471,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   className="truncate"
                   style={{ fontSize: "0.8rem", color: "var(--lumo-text-muted)", fontWeight: 600 }}
                 >
-                  • {user?.full_name || userName}
+                  • {displayUserName}
                 </span>
               </div>
               <button

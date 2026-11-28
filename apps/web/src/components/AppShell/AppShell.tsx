@@ -11,7 +11,6 @@ import styles from "./AppShell.module.css";
 const ONBOARD_KEY = "lumo_user_onboard_v3";
 const CHAT_HISTORY_KEY = "lumo_saved_chats_v3";
 const SETTINGS_KEY = "lumo_app_settings_v3";
-const PWA_DISMISS_KEY = "lumo_pwa_banner_dismissed_v1";
 
 interface SavedChatItem {
   id: string;
@@ -41,8 +40,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [showDownload, setShowDownload] = useState(false);
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [drawerSearch, setDrawerSearch] = useState("");
 
   const { user, logout } = useAuth();
@@ -58,7 +55,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const isImmersive = pathname?.startsWith("/chat") || pathname?.startsWith("/workspace");
 
-  // Safely resolve display name from LumoUser without assuming a single field name
   const resolvedUserRecord = user as Record<string, unknown> | null;
   const authDisplayName =
     (typeof resolvedUserRecord?.display_name === "string" && resolvedUserRecord.display_name) ||
@@ -69,33 +65,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     "";
   const displayUserName = authDisplayName || userName;
 
-  // Read ?module= query param safely on client without requiring a Suspense boundary
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     setActiveModule(params.get("module") || "");
   }, [pathname, sidebarOpen]);
 
-  // Capture PWA install prompt & restore banner visibility preference
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const dismissed = window.sessionStorage.getItem(PWA_DISMISS_KEY) === "1";
-    const isStandalone =
-      window.matchMedia?.("(display-mode: standalone)").matches ||
-      (window.navigator as any).standalone === true;
-    if (!dismissed && !isStandalone) {
-      setShowDownload(true);
-    }
-
-    const onBefore = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-    };
-    window.addEventListener("beforeinstallprompt", onBefore);
-    return () => window.removeEventListener("beforeinstallprompt", onBefore);
-  }, []);
-
-  // Hydrate saved user onboarding, chat history & default model
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
@@ -116,11 +91,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         if (sp.defaultModel) setDefaultModel(sp.defaultModel);
       }
     } catch {
-      // ignore malformed storage
+      // ignore
     }
   }, [sidebarOpen, pathname]);
 
-  // Escape key closes drawer cleanly for keyboard accessibility
   useEffect(() => {
     if (!sidebarOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -133,43 +107,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [sidebarOpen]);
 
-  const handleDismissDownload = () => {
-    setShowDownload(false);
-    if (typeof window !== "undefined") {
-      window.sessionStorage.setItem(PWA_DISMISS_KEY, "1");
-    }
-  };
-
-  const handleDownloadApp = async () => {
-    let e = deferredPrompt || (window as any).__lumoDeferredPrompt;
-    if (!e) {
-      for (let i = 0; i < 6; i++) {
-        await new Promise((r) => setTimeout(r, 120));
-        e = (window as any).__lumoDeferredPrompt;
-        if (e) break;
-      }
-    }
-    if (e) {
-      try {
-        await e.prompt();
-        return;
-      } catch {
-        // fallback alert below
-      }
-    }
-    if (window.location.hostname.includes("-projects.vercel.app")) {
-      window.location.href = "https://lumochat-theta.vercel.app/chat";
-      return;
-    }
-    window.alert(
-      "Install LUMO AI: Open your browser menu (⋮) and choose 'Add to Home screen' or 'Install app'."
-    );
-  };
-
   const startNewChat = useCallback(() => {
     const entry: SavedChatItem = {
-      id: `chat-${Date.now()}`,
-      title: `Chat ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+      id: `chat-${Date.now()}`, title: `Chat ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
       updatedAt: "Now",
     };
     const next = [entry, ...savedChats.slice(0, 19)];
@@ -195,8 +135,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }, [drawerSearch]);
 
   const themeIcon = theme === "system" ? "💻" : resolvedTheme === "dark" ? "🌙" : "☀️";
-  const themeLabel =
-    theme === "system" ? "System" : resolvedTheme === "dark" ? "Dark" : "Light";
 
   return (
     <div
@@ -207,76 +145,22 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         minHeight: "100dvh",
       }}
     >
-      {/* Keyboard Skip Link */}
       <a href="#lumo-main-content" className="lumo-skip-link">
         Skip to main content
       </a>
 
-      {/* PWA Install Top Banner (LUMO Blue Identity) */}
-      {showDownload && (
-        <div
-          style={{
-            background: "linear-gradient(90deg, #1d4ed8, #2563eb, #3b82f6)",
-            color: "#ffffff",
-            padding: "6px 14px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
-            fontSize: "0.78rem",
-            fontWeight: 600,
-            zIndex: 110,
-          }}
-        >
-          <span className="truncate">📲 Install LUMO AI as an app for faster access</span>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-            <button
-              type="button"
-              onClick={() => void handleDownloadApp()}
-              style={{
-                background: "#ffffff",
-                color: "#1d4ed8",
-                border: "none",
-                borderRadius: 9999,
-                padding: "3px 11px",
-                fontSize: "0.74rem",
-                fontWeight: 700,
-                cursor: "pointer",
-              }}
-            >
-              Install
-            </button>
-            <button
-              type="button"
-              aria-label="Dismiss install banner"
-              onClick={handleDismissDownload}
-              style={{
-                background: "rgba(255,255,255,0.18)",
-                color: "#ffffff",
-                border: "none",
-                borderRadius: "50%",
-                width: 22,
-                height: 22,
-                fontSize: "0.72rem",
-                cursor: "pointer",
-              }}
-            >
-              ✕
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* STICKY TOP NAVIGATION HEADER */}
+      {/* CLEAN, ZERO-OVERLAP TOP HEADER */}
       <header
         style={{
           position: "sticky",
           top: 0,
           zIndex: 100,
           width: "100%",
+          height: 54,
           background: "var(--lumo-bg-surface)",
           borderBottom: "1px solid var(--lumo-border-subtle)",
-          boxShadow: "var(--lumo-shadow-sm)",
+          display: "flex",
+          alignItems: "center",
         }}
       >
         <div
@@ -284,18 +168,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             maxWidth: 1320,
             width: "100%",
             margin: "0 auto",
-            padding: "8px 14px",
+            padding: "0 12px",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: 10,
+            gap: 8,
           }}
         >
-          {/* Left: Drawer Toggle + Brand + Models Trigger */}
+          {/* Left: Hamburger + Clean LUMO Brand */}
           <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
             <button
               type="button"
-              aria-label="Open navigation menu"
+              aria-label="Open menu"
               aria-expanded={sidebarOpen}
               onClick={() => {
                 setSidebarOpen((p) => !p);
@@ -310,8 +194,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 height: 36,
                 padding: 8,
                 borderRadius: 10,
-                border: "1px solid var(--lumo-border-strong)",
-                background: "var(--lumo-bg-elevated)",
+                border: "none",
+                background: "transparent",
                 cursor: "pointer",
                 flexShrink: 0,
               }}
@@ -326,9 +210,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               style={{
                 display: "inline-flex",
                 alignItems: "center",
-                gap: 8,
+                gap: 7,
                 fontWeight: 800,
-                fontSize: "1.05rem",
+                fontSize: "1.02rem",
                 color: "var(--lumo-text-primary)",
                 letterSpacing: "-0.02em",
                 flexShrink: 0,
@@ -336,90 +220,65 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             >
               <span
                 style={{
-                  width: 28,
-                  height: 28,
+                  width: 26,
+                  height: 26,
                   borderRadius: 8,
                   background: "linear-gradient(135deg, #2563eb, #3b82f6)",
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  fontSize: "0.9rem",
+                  fontSize: "0.85rem",
                   color: "#ffffff",
-                  boxShadow: "0 2px 8px var(--lumo-primary-glow)",
                 }}
               >
                 ✦
               </span>
               <span>LUMO AI</span>
             </Link>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!pathname?.startsWith("/chat")) router.push("/chat");
-                if (typeof window !== "undefined") {
-                  window.dispatchEvent(new Event("lumo-toggle-model-sheet"));
-                }
-              }}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                padding: "5px 12px",
-                borderRadius: 9999,
-                background: "var(--lumo-primary-soft)",
-                border: "1px solid var(--lumo-primary-border)",
-                color: "var(--lumo-primary)",
-                fontSize: "0.78rem",
-                fontWeight: 700,
-                whiteSpace: "nowrap",
-                cursor: "pointer",
-              }}
-            >
-              Models &amp; Studios ▾
-            </button>
           </div>
 
-          {/* Right: Theme Switcher + New Chat */}
+          {/* Right: Compact Icon-Only Theme Toggle + Compact New Chat */}
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
             <button
               type="button"
               onClick={cycleTheme}
-              title={`Theme: ${themeLabel} (click to switch Light / Dark / System)`}
-              aria-label={`Switch theme, current mode is ${themeLabel}`}
+              title="Switch Light / Dark / System theme"
+              aria-label="Switch theme"
               style={{
+                width: 36,
+                height: 36,
+                borderRadius: "50%",
+                background: "var(--lumo-bg-elevated)",
+                color: "var(--lumo-text-primary)",
+                border: "1px solid var(--lumo-border-subtle)",
+                fontSize: "0.95rem",
                 display: "inline-flex",
                 alignItems: "center",
-                gap: 5,
-                padding: "6px 11px",
-                borderRadius: 9999,
-                background: "var(--lumo-bg-elevated)",
-                color: "var(--lumo-text-secondary)",
-                border: "1px solid var(--lumo-border-subtle)",
-                fontSize: "0.76rem",
-                fontWeight: 600,
+                justifyContent: "center",
                 cursor: "pointer",
               }}
             >
-              <span>{themeIcon}</span>
-              <span>{themeLabel}</span>
+              {themeIcon}
             </button>
 
             <button
               type="button"
               onClick={startNewChat}
+              title="New Chat"
+              aria-label="New Chat"
               style={{
-                padding: "6px 14px",
+                height: 36,
+                padding: "0 12px",
                 borderRadius: 9999,
                 background: "var(--lumo-primary)",
                 color: "#ffffff",
                 border: "none",
-                fontSize: "0.78rem",
+                fontSize: "0.8rem",
                 fontWeight: 700,
                 cursor: "pointer",
               }}
             >
-              ＋ New Chat
+              ＋ New
             </button>
           </div>
         </div>
@@ -443,8 +302,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         >
           <aside
             style={{
-              width: 326,
-              maxWidth: "88vw",
+              width: 310,
+              maxWidth: "86vw",
               height: "100dvh",
               background: "var(--lumo-bg-surface)",
               borderRight: "1px solid var(--lumo-border-subtle)",
@@ -455,7 +314,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Drawer Header */}
             <div
               style={{
                 padding: "13px 16px",
@@ -491,7 +349,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </button>
             </div>
 
-            {/* Drawer Body */}
             <div style={{ flex: 1, overflowY: "auto", padding: "14px 16px" }}>
               {!settingsOpen ? (
                 <div className="space-y-4">
@@ -526,7 +383,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     }}
                   />
 
-                  {/* Recent Chat History */}
                   <div>
                     <div
                       style={{
@@ -534,7 +390,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                         fontWeight: 700,
                         color: "var(--lumo-text-muted)",
                         marginBottom: 6,
-                        letterSpacing: "0.04em",
                         textTransform: "uppercase",
                       }}
                     >
@@ -580,7 +435,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     </div>
                   </div>
 
-                  {/* All 12 LUMO Studios */}
                   <div>
                     <div
                       style={{
@@ -588,7 +442,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                         fontWeight: 700,
                         color: "var(--lumo-text-muted)",
                         marginBottom: 6,
-                        letterSpacing: "0.04em",
                         textTransform: "uppercase",
                       }}
                     >
@@ -625,43 +478,25 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     </div>
                   </div>
 
-                  {/* Account Links */}
                   <div
                     className="grid grid-cols-2 gap-2 pt-2"
                     style={{ borderTop: "1px solid var(--lumo-border-subtle)" }}
                   >
-                    <Link
-                      href="/profile"
-                      onClick={() => setSidebarOpen(false)}
-                      style={accountLinkStyle}
-                    >
+                    <Link href="/profile" onClick={() => setSidebarOpen(false)} style={accountLinkStyle}>
                       👤 Profile
                     </Link>
-                    <Link
-                      href="/settings"
-                      onClick={() => setSidebarOpen(false)}
-                      style={accountLinkStyle}
-                    >
+                    <Link href="/settings" onClick={() => setSidebarOpen(false)} style={accountLinkStyle}>
                       ⚙️ Settings
                     </Link>
-                    <Link
-                      href="/login"
-                      onClick={() => setSidebarOpen(false)}
-                      style={accountLinkStyle}
-                    >
+                    <Link href="/login" onClick={() => setSidebarOpen(false)} style={accountLinkStyle}>
                       🔐 Sign In
                     </Link>
-                    <Link
-                      href="/register"
-                      onClick={() => setSidebarOpen(false)}
-                      style={accountLinkStyle}
-                    >
+                    <Link href="/register" onClick={() => setSidebarOpen(false)} style={accountLinkStyle}>
                       ✨ Register
                     </Link>
                   </div>
                 </div>
               ) : (
-                /* Quick Settings & Theme Panel */
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -716,7 +551,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     </div>
                   )}
 
-                  {/* 3-Way Appearance Control */}
                   <div>
                     <label style={{ fontSize: "0.78rem", fontWeight: 600, color: "var(--lumo-text-secondary)" }}>
                       Appearance
@@ -797,7 +631,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               )}
             </div>
 
-            {/* Drawer Footer */}
             <div
               style={{
                 padding: "12px 16px",
@@ -823,7 +656,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   cursor: "pointer",
                 }}
               >
-                ⚙️ {settingsOpen ? "Back to Navigation" : "Quick Settings"}
+                ⚙️ {settingsOpen ? "Back to Menu" : "Quick Settings"}
               </button>
               {user && (
                 <button
@@ -851,7 +684,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
       )}
 
-      {/* MAIN CONTENT VIEWPORT */}
       <main
         id="lumo-main-content"
         className={isImmersive ? styles.mainContentImmersive : styles.mainContent}

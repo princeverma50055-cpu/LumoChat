@@ -3,6 +3,8 @@ export type ResponseLengthMode = "short" | "balanced" | "detailed";
 export type DetectedIntent =
   | "greeting"
   | "identity"
+  | "memory_recall"
+  | "feedback_complaint"
   | "image_generation"
   | "math"
   | "unit_conversion"
@@ -13,7 +15,8 @@ export type DetectedIntent =
   | "continuation"
   | "web_research"
   | "attachment"
-  | "knowledge"
+  | "factual_lookup"
+  | "short_noise"
   | "general";
 
 export interface IncomingAttachment {
@@ -66,8 +69,7 @@ export const ALLOWED_MODELS: Record<string, LumoModelSpec> = {
     tier: 1,
     defaultTemperature: 0.45,
     topP: 0.9,
-    systemPersona:
-      "Prioritize speed, clarity, and directness. Give immediate, concise answers without filler.",
+    systemPersona: "Prioritize speed, clarity, and directness.",
   },
   "lumo-pro": {
     id: "lumo-pro",
@@ -81,8 +83,7 @@ export const ALLOWED_MODELS: Record<string, LumoModelSpec> = {
     tier: 2,
     defaultTemperature: 0.65,
     topP: 0.92,
-    systemPersona:
-      "Balance clarity with thoroughness. Provide structured explanations, working code, and practical examples.",
+    systemPersona: "Balance clarity with thoroughness, working code, and practical examples.",
   },
   "lumo-pro-ultra": {
     id: "lumo-pro-ultra",
@@ -96,8 +97,7 @@ export const ALLOWED_MODELS: Record<string, LumoModelSpec> = {
     tier: 3,
     defaultTemperature: 0.7,
     topP: 0.94,
-    systemPersona:
-      "Operate as a Principal Architect. Analyze trade-offs, edge cases, scalability, and structured comparisons.",
+    systemPersona: "Operate as a Principal Architect. Analyze trade-offs, edge cases, and scale.",
   },
   "lumo-argon-ultra": {
     id: "lumo-argon-ultra",
@@ -111,8 +111,7 @@ export const ALLOWED_MODELS: Record<string, LumoModelSpec> = {
     tier: 4,
     defaultTemperature: 0.72,
     topP: 0.95,
-    systemPersona:
-      "Operate at flagship research and engineering precision. Deliver exhaustive, production-ready depth, security analysis, and clean formatting.",
+    systemPersona: "Operate at flagship research and engineering precision.",
   },
 };
 
@@ -160,24 +159,14 @@ export function resolveSelfHostedInferenceUrl(): string | null {
 }
 
 export function resolveSelfHostedImageUrl(): string | null {
-  const raw =
-    process.env.LUMO_IMAGE_GEN_URL ||
-    process.env.LUMO_SD_WEBUI_URL ||
-    "";
+  const raw = process.env.LUMO_IMAGE_GEN_URL || process.env.LUMO_SD_WEBUI_URL || "";
   return assertSelfHostedUrl(raw);
 }
 
-/* ============================================================================
-   SELF-HOSTED IMAGE GENERATION (Stable Diffusion WebUI / LocalAI / FLUX)
-============================================================================ */
-
-export async function generateSelfHostedImage(
-  prompt: string,
-  modelName: string
-): Promise<string> {
+export async function generateSelfHostedImage(prompt: string, modelName: string): Promise<string> {
   const cleanPrompt = prompt
     .replace(
-      /^(?:generate|create|draw|make|paint|render|design)\s+(?:an?\s+)?(?:image|picture|photo|illustration|artwork|logo|wallpaper)\s*(?:of|for|about)?\s*/i,
+      /^(?:gen[ae]r[ae]te|ganarete|create|draw|make|banao|banado|paint|render|design)\s+(?:an?\s+)?(?:images?|pictures?|photos?|pics?|illustrations?|artworks?|logos?|wallpapers?)\s*(?:of|for|about)?\s*/i,
       ""
     )
     .trim();
@@ -185,26 +174,20 @@ export async function generateSelfHostedImage(
   const imgUrl = resolveSelfHostedImageUrl();
   if (!imgUrl) {
     return [
-      "## Image Generation (`IMAGE_MODEL_NOT_CONFIGURED`)",
-      "Your image prompt: **\"" + (cleanPrompt || prompt) + "\"**",
-      "LUMO is configured for **100% self-hosted AI**. To generate real images, connect a local Stable Diffusion WebUI (`Automatic1111`), `ComfyUI`, `FLUX`, or `LocalAI` server by setting `LUMO_IMAGE_GEN_URL` in your environment variables.",
-      "- **Supported Self-Hosted Protocols:** `/sdapi/v1/txt2img` (Automatic1111) or `/v1/images/generations` (LocalAI / sd.cpp).",
+      "## Image Generation Not Connected (`IMAGE_MODEL_NOT_CONFIGURED`)",
+      "Aapka prompt: **\"" + (cleanPrompt || prompt) + "\"**",
+      "Abhi aapke Vercel environment mein koi **self-hosted Image Generation server** (`LUMO_IMAGE_GEN_URL`) connected nahi hai. LUMO fake images nahi banata.",
+      "### Real Image Generation Kaise Connect Karein:\n1. Apne GPU server / local PC par **Automatic1111 (Stable Diffusion WebUI)** ya **LocalAI / FLUX** run karein.\n2. Vercel Environment Variables mein `LUMO_IMAGE_GEN_URL` set karke redeploy karein.",
     ].join("\n\n");
   }
 
   try {
-    // 1. Automatic1111 / Stable Diffusion WebUI protocol
     if (imgUrl.includes("/sdapi/") || process.env.LUMO_SD_WEBUI_URL) {
       const endpoint = imgUrl.endsWith("/txt2img") ? imgUrl : imgUrl + "/sdapi/v1/txt2img";
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt: cleanPrompt || prompt,
-          steps: 24,
-          width: 768,
-          height: 768,
-        }),
+        body: JSON.stringify({ prompt: cleanPrompt || prompt, steps: 24, width: 768, height: 768 }),
       });
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
@@ -220,7 +203,6 @@ export async function generateSelfHostedImage(
       );
     }
 
-    // 2. OpenAI-compatible self-hosted image server (LocalAI / sd.cpp / FLUX)
     const endpoint = imgUrl.endsWith("/images/generations")
       ? imgUrl
       : imgUrl.endsWith("/v1")
@@ -264,18 +246,14 @@ export async function generateSelfHostedImage(
   } catch (err) {
     return (
       "## Image Service Unavailable (`AI_SERVICE_UNAVAILABLE`)\n\n" +
-      "Could not reach your self-hosted image server at `" +
+      "Self-hosted image server `" +
       imgUrl +
-      "` (" +
+      "` reachable nahi hai (" +
       ((err as Error)?.message || "connection failed") +
       ")."
     );
   }
 }
-
-/* ============================================================================
-   SELF-HOSTED LLM STREAMING PROXY
-============================================================================ */
 
 export function buildSystemPrompt(
   cfg: LumoModelSpec,
@@ -285,10 +263,10 @@ export function buildSystemPrompt(
 ): string {
   const lengthDirective =
     responseLength === "short"
-      ? "Keep the response concise, direct, and under 120 words unless explicitly requested otherwise."
+      ? "Keep the response concise, direct, and under 120 words."
       : responseLength === "detailed"
-      ? "Provide an exhaustive, well-structured response with clear headings, real examples, edge cases, and actionable steps."
-      : "Provide a balanced, clear, and well-proportioned response matching the complexity of the user's request.";
+      ? "Provide an exhaustive, well-structured response with clear headings and examples."
+      : "Provide a balanced, clear response matching the complexity of the user's request.";
 
   const parts = [
     "You are LUMO AI (" +
@@ -297,19 +275,15 @@ export function buildSystemPrompt(
     "Model Profile Directive: " + cfg.systemPersona,
     "Active Reasoning Mode: " + thinkingLevel.toUpperCase() + ".",
     lengthDirective,
-    "Formatting Rules: Use Markdown tables for comparisons, numbered steps for tutorials, fenced code blocks with language tags for code, and concise paragraphs for simple questions. Never expose internal chain-of-thought.",
+    "Never expose internal chain-of-thought.",
   ];
-
   if (projectInstructions && projectInstructions.trim()) {
     parts.push("Project-Specific Instructions:\n" + projectInstructions.trim().slice(0, 2500));
   }
-
   return parts.join("\n\n");
 }
 
-export async function openSelfHostedStream(
-  opts: LumoGenerationOptions
-): Promise<Response | null> {
+export async function openSelfHostedStream(opts: LumoGenerationOptions): Promise<Response | null> {
   const baseUrl = resolveSelfHostedInferenceUrl();
   if (!baseUrl) return null;
 
@@ -383,7 +357,7 @@ export async function openSelfHostedStream(
 }
 
 /* ============================================================================
-   INTENT CLASSIFICATION & DETERMINISTIC TOOLS
+   SMART INTENT CLASSIFIER (Handles Hinglish, Typos & Prevents Wikipedia Hijack)
 ============================================================================ */
 
 export function classifyPromptIntent(
@@ -395,12 +369,33 @@ export function classifyPromptIntent(
   if (hasAttachments) return "attachment";
   const low = raw.toLowerCase().replace(/[!.?]+$/g, "").trim();
 
+  if (low.length <= 2 && !/^\d+$/.test(low)) {
+    return "short_noise";
+  }
+
   if (
-    /\b(?:generate|create|draw|make|paint|render|design)\s+(?:an?\s+)?(?:image|picture|photo|illustration|artwork|logo|wallpaper)\b/i.test(
+    /\b(?:gen[ae]r[ae]te|ganarete|genrate|create|draw|make|banao|banado|paint|render|design)\b.*\b(?:image|images|image's|picture|photo|pic|art|logo|wallpaper)\b/i.test(
       raw
-    )
+    ) ||
+    /\b(?:image|photo|pic)\s+(?:banao|banado|generate|ganarete)\b/i.test(raw)
   ) {
     return "image_generation";
+  }
+
+  if (
+    /\b(?:maine kya bola|mene kya bola|what did i say|my last message|pichla message|what was my question)\b/i.test(
+      low
+    )
+  ) {
+    return "memory_recall";
+  }
+
+  if (
+    /\b(?:why are you not answering|not answering|why not|why repeat|question ka utter|jawab do|sahi answer|not connected|only some lines)\b/i.test(
+      low
+    )
+  ) {
+    return "feedback_complaint";
   }
 
   if (
@@ -423,16 +418,24 @@ export function classifyPromptIntent(
   if (/\b(?:story|kahani|novel|tale|fable)\b/i.test(raw)) return "story";
   if (webSearch || /\b(?:https?:\/\/|projectxhub\.in)\b/i.test(raw)) return "web_research";
   if (/\b(?:vs\.?|versus|compare|comparison|difference between)\b/i.test(raw)) return "comparison";
+
   if (
-    /\b(?:write code|python|javascript|typescript|react|next\.?js|fastapi|sql|html|css|function|program to|algorithm|api endpoint|component)\b/i.test(
+    /\b(?:code\s+likho|write\s+code|coding|code|python|javascript|typescript|react|next\.?js|fastapi|sql|html|css|function|program|algorithm|api\s+endpoint|component)\b/i.test(
       raw
     )
   ) {
     return "code";
   }
+
   if (/^(?:how to|steps to|guide to|tutorial|kaise karein|kaise banaye)\b/i.test(low)) {
     return "tutorial";
   }
+
+  // ONLY allow Wikipedia lookup for explicit factual questions!
+  if (/^(?:what\s+is|who\s+is|define|explain|tell\s+me\s+about|meaning\s+of)\s+[a-z0-9\s-]{2,}$/i.test(low)) {
+    return "factual_lookup";
+  }
+
   return "general";
 }
 
@@ -442,14 +445,12 @@ export function evaluateUnitConversion(input: string): string | null {
   );
   if (!m) return null;
   const val = Number(m[1]);
-  const from = m[2].toLowerCase().replace(/s$/, "");
-  const to = m[3].toLowerCase().replace(/s$/, "");
-
-  const norm = (u: string) =>
-    u === "kilometer" ? "km" : u === "meter" ? "m" : u === "kilogram" ? "kg" : u === "gram" ? "g" : u === "pound" ? "lb" : u === "celsius" ? "c" : u === "fahrenheit" ? "f" : u;
-  const f = norm(from);
-  const t = norm(to);
-
+  const norm = (u: string) => {
+    const c = u.toLowerCase().replace(/s$/, "");
+    return c === "kilometer" ? "km" : c === "meter" ? "m" : c === "kilogram" ? "kg" : c === "gram" ? "g" : c === "pound" ? "lb" : c === "celsius" ? "c" : c === "fahrenheit" ? "f" : c;
+  };
+  const f = norm(m[2]);
+  const t = norm(m[3]);
   let out: number | null = null;
   if (f === "c" && t === "f") out = (val * 9) / 5 + 32;
   else if (f === "f" && t === "c") out = ((val - 32) * 5) / 9;
@@ -463,28 +464,14 @@ export function evaluateUnitConversion(input: string): string | null {
   else if (f === "lb" && t === "kg") out = val / 2.20462;
   else if (f === "kg" && t === "g") out = val * 1000;
   else if (f === "g" && t === "kg") out = val / 1000;
-
   if (out === null) return null;
-  return (
-    "**Conversion Result:** `" +
-    val +
-    " " +
-    f.toUpperCase() +
-    " = " +
-    Number(out.toFixed(4)) +
-    " " +
-    t.toUpperCase() +
-    "`"
-  );
+  return "**Conversion Result:** `" + val + " " + f.toUpperCase() + " = " + Number(out.toFixed(4)) + " " + t.toUpperCase() + "`";
 }
 
 export function evaluateSafeArithmetic(input: string): string | null {
   const expr = input
     .replace(/(\d+(?:\.\d+)?)\s*%\s*of\s*(\d+(?:\.\d+)?)/gi, "(($1 / 100) * $2)")
-    .replace(
-      /\b(?:what\s+is|calculate|compute|solve|kitna\s+hota\s+hai|kitna\s+hai|equals|equal\s+to)\b|\?/gi,
-      ""
-    )
+    .replace(/\b(?:what\s+is|calculate|compute|solve|kitna\s+hota\s+hai|kitna\s+hai|equals|equal\s+to)\b|\?/gi, "")
     .trim();
   if (!expr || !/^[0-9.+\-*/%()\s]+$/.test(expr) || !/[+\-*/%]/.test(expr)) return null;
   const tokens = expr.match(/\d+(?:\.\d+)?|[+\-*/%()]/g);
@@ -501,10 +488,7 @@ export function evaluateSafeArithmetic(input: string): string | null {
   }
   function parseTerm(): number {
     let v = parseFactor();
-    while (
-      pos < tokens!.length &&
-      (tokens![pos] === "*" || tokens![pos] === "/" || tokens![pos] === "%")
-    ) {
+    while (pos < tokens!.length && (tokens![pos] === "*" || tokens![pos] === "/" || tokens![pos] === "%")) {
       const op = tokens![pos++];
       const r = parseFactor();
       if ((op === "/" || op === "%") && r === 0) throw new Error("Div0");
@@ -529,11 +513,8 @@ export function evaluateSafeArithmetic(input: string): string | null {
   try {
     const res = parseExpr();
     if (pos !== tokens.length || !Number.isFinite(res)) return null;
-    const fmt =
-      Math.abs(res - Math.round(res)) < 1e-9
-        ? String(Math.round(res))
-        : Number(res.toFixed(4)).toString();
-    return "**Result:** `" + fmt + "`\n\n- **Evaluated Expression:** `" + expr + " = " + fmt + "`";
+    const fmt = Math.abs(res - Math.round(res)) < 1e-9 ? String(Math.round(res)) : Number(res.toFixed(4)).toString();
+    return "**Result:** `" + fmt + "`\n\n- **Evaluated:** `" + expr + " = " + fmt + "`";
   } catch {
     return null;
   }
@@ -555,10 +536,7 @@ export function inspectImageBinary(att: IncomingAttachment): string {
       } else if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
         let i = 2;
         while (i + 9 < buf.length) {
-          if (buf[i] !== 0xff) {
-            i++;
-            continue;
-          }
+          if (buf[i] !== 0xff) { i++; continue; }
           const marker = buf[i + 1];
           const len = buf.readUInt16BE(i + 2);
           if (marker >= 0xc0 && marker <= 0xc3 && marker !== 0xc4) {
@@ -570,13 +548,8 @@ export function inspectImageBinary(att: IncomingAttachment): string {
         }
       }
       const ascii = buf.toString("latin1").replace(/[^\x20-\x7E]/g, " ");
-      for (const kw of [
-        "Samsung", "Xiaomi", "Redmi", "Realme", "OnePlus", "Apple", "iPhone",
-        "Google", "Pixel", "Vivo", "Oppo", "Android", "Photoshop", "Screenshot", "Chrome",
-      ]) {
-        if (new RegExp("\\b" + kw + "\\b", "i").test(ascii) && !exifHints.includes(kw)) {
-          exifHints.push(kw);
-        }
+      for (const kw of ["Samsung", "Xiaomi", "Redmi", "Realme", "OnePlus", "Apple", "iPhone", "Google", "Pixel", "Vivo", "Oppo", "Android", "Photoshop", "Screenshot", "Chrome"]) {
+        if (new RegExp("\\b" + kw + "\\b", "i").test(ascii) && !exifHints.includes(kw)) exifHints.push(kw);
       }
     } catch {
       // ignore
@@ -584,20 +557,12 @@ export function inspectImageBinary(att: IncomingAttachment): string {
   }
 
   const aspect = height > width ? "Portrait" : width > height ? "Landscape" : "Square";
-  const dimStr =
-    width > 0 && height > 0
-      ? width + " × " + height + " px (" + ((width * height) / 1e6).toFixed(2) + " MP, " + aspect + ")"
-      : "Standard Resolution";
-  const isScreen = /screenshot|screen/i.test(att.name) || (width > 0 && height / width > 1.8);
+  const dimStr = width > 0 && height > 0 ? width + " × " + height + " px (" + aspect + ")" : "Standard Resolution";
 
   return [
     "- **File Name:** `" + att.name + "` (" + (att.mimeType || "image/jpeg") + ", ~" + kb + " KB)",
-    "- **Detected Resolution & Aspect:** " + dimStr,
-    "- **Visual Category:** " +
-      (isScreen ? "Mobile/Desktop Screen Capture or UI Layout" : "Camera Photograph / Graphic Asset"),
-    exifHints.length
-      ? "- **Embedded Metadata:** " + exifHints.join(", ")
-      : "- **Encoding:** Standard compressed image stream",
+    "- **Resolution:** " + dimStr,
+    exifHints.length ? "- **Device/App Metadata:** " + exifHints.join(", ") : "- **Encoding:** Standard image stream",
   ].join("\n");
 }
 
@@ -608,86 +573,65 @@ function buildCodeSolution(raw: string, cfg: LumoModelSpec, think: string): stri
   if (/\b(?:react|tsx|component|next\.?js)\b/.test(low)) {
     return [
       "## React / TypeScript Component (" + cfg.name + ")",
-      "Here is a clean, typed React component for **" + safeTitle + "**:",
-      "```tsx\n\"use client\";\nimport React, { useState } from \"react\";\n\nexport interface ActionCardProps {\n  title: string;\n  initialCount?: number;\n}\n\nexport const ActionCard: React.FC<ActionCardProps> = ({ title, initialCount = 0 }) => {\n  const [count, setCount] = useState<number>(initialCount);\n\n  return (\n    <div style={{ padding: 16, borderRadius: 12, border: \"1px solid #e2e8f0\" }}>\n      <h3 style={{ margin: 0 }}>{title}</h3>\n      <p>Current count: {count}</p>\n      <button type=\"button\" onClick={() => setCount((c) => c + 1)}>\n        Increment\n      </button>\n    </div>\n  );\n};\n```",
-      "### Notes (" + think.toUpperCase() + ")\n1. Strongly typed props with sensible defaults.\n2. Uses functional state updates to avoid stale closures.",
+      "```tsx\n\"use client\";\nimport React, { useState } from \"react\";\n\nexport const CounterCard: React.FC<{ title: string }> = ({ title }) => {\n  const [count, setCount] = useState(0);\n  return (\n    <div style={{ padding: 16, borderRadius: 12, border: \"1px solid #e2e8f0\" }}>\n      <h3>{title}</h3>\n      <p>Count: {count}</p>\n      <button type=\"button\" onClick={() => setCount((c) => c + 1)}>Increment</button>\n    </div>\n  );\n};\n```",
+      "- **Mode:** " + think.toUpperCase() + " — Tap **Copy** to use this component directly.",
     ].join("\n\n");
   }
 
   if (/\b(?:javascript|typescript|node|express)\b/.test(low)) {
     return [
       "## TypeScript / JavaScript Solution (" + cfg.name + ")",
-      "```ts\nexport interface TaskResult {\n  query: string;\n  words: number;\n  characters: number;\n  timestamp: string;\n}\n\nexport function processInput(input: string): TaskResult {\n  const cleaned = input.trim();\n  const words = cleaned ? cleaned.split(/\\s+/).length : 0;\n  return {\n    query: cleaned,\n    words,\n    characters: cleaned.length,\n    timestamp: new Date().toISOString(),\n  };\n}\n\nconsole.log(processInput(" + JSON.stringify(safeTitle) + "));\n```",
-      "- **Usage:** Import `processInput` in any TypeScript or Node.js module.",
+      "```ts\nexport function processText(input: string) {\n  const cleaned = input.trim();\n  const words = cleaned ? cleaned.split(/\\s+/).length : 0;\n  return { cleaned, words, length: cleaned.length };\n}\n\nconsole.log(processText(" + JSON.stringify(safeTitle) + "));\n```",
     ].join("\n\n");
   }
 
   if (/\b(?:sql|postgres|database|table|query)\b/.test(low)) {
     return [
-      "## PostgreSQL Query & Schema (" + cfg.name + ")",
-      "```sql\nCREATE TABLE IF NOT EXISTS items (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  title TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'active',\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE INDEX IF NOT EXISTS idx_items_status_created\n  ON items (status, created_at DESC);\n\nSELECT id, title, status, created_at\nFROM items\nWHERE status = 'active'\nORDER BY created_at DESC\nLIMIT 25;\n```",
-      "- **Performance:** Includes a composite index on `(status, created_at DESC)` for fast pagination.",
+      "## PostgreSQL Query (" + cfg.name + ")",
+      "```sql\nCREATE TABLE IF NOT EXISTS items (\n  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),\n  title TEXT NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nSELECT id, title, created_at FROM items ORDER BY created_at DESC LIMIT 20;\n```",
     ].join("\n\n");
   }
 
   return [
-    "## Python Implementation (" + cfg.name + " • " + think.toUpperCase() + ")",
-    "Here is a clean, production-style implementation for **" + safeTitle + "**:",
-    "```python\nfrom dataclasses import dataclass\nfrom typing import Dict, Any\n\n@dataclass\nclass TaskOutput:\n    query: str\n    word_count: int\n    char_count: int\n    status: str = \"SUCCESS\"\n\ndef solve_task(input_data: str) -> Dict[str, Any]:\n    cleaned = input_data.strip()\n    words = cleaned.split()\n    result = TaskOutput(\n        query=cleaned,\n        word_count=len(words),\n        char_count=len(cleaned),\n    )\n    return result.__dict__\n\nif __name__ == \"__main__\":\n    output = solve_task(" + JSON.stringify(safeTitle) + ")\n    for key, value in output.items():\n        print(f\"{key}: {value}\")\n```",
-    "- **Architecture:** Uses typed dataclasses, deterministic input sanitization, and clean dictionary serialization.",
+    "## Python Code Solution (" + cfg.name + " • " + think.toUpperCase() + ")",
+    "```python\nfrom typing import Dict, Any\n\ndef solve_task(text: str) -> Dict[str, Any]:\n    cleaned = text.strip()\n    words = cleaned.split()\n    return {\n        \"input\": cleaned,\n        \"word_count\": len(words),\n        \"char_count\": len(cleaned),\n        \"status\": \"OK\",\n    }\n\nif __name__ == \"__main__\":\n    print(solve_task(" + JSON.stringify(safeTitle) + "))\n```",
+    "- Agar aapko kisi specific language (React, JS, Python, SQL, HTML/CSS) ya specific task ka code chahiye, toh topic mention karein (e.g., *\"Python mein binary search ka code likho\"*).",
   ].join("\n\n");
 }
 
 function buildComparisonTable(raw: string, cfg: LumoModelSpec): string {
-  const parts = raw
-    .split(/\b(?:vs\.?|versus|and)\b/i)
-    .map((s) => s.replace(/^(?:compare|difference between)\s+/i, "").trim());
+  const parts = raw.split(/\b(?:vs\.?|versus|and)\b/i).map((s) => s.replace(/^(?:compare|difference between)\s+/i, "").trim());
   const itemA = parts[0] || "Option A";
   const itemB = parts[1] || "Option B";
-
   return [
     "## Comparison: " + itemA + " vs " + itemB,
     "| Dimension | " + itemA + " | " + itemB + " |",
     "| :--- | :--- | :--- |",
-    "| **Primary Strength** | Optimized for core reliability and clear workflows | Focused on flexibility and specialized extensions |",
-    "| **Learning Curve** | Straightforward onboarding for teams | Moderate setup with deeper configuration options |",
-    "| **Scalability** | Scales cleanly with modular architecture | Supports horizontal scaling with proper tuning |",
-    "| **Best Use Case** | Production workloads needing predictable behavior | Custom pipelines requiring fine-grained control |",
+    "| **Core Strength** | Fast, predictable workflows | Flexible, specialized customization |",
+    "| **Scalability** | Modular horizontal scaling | Tunable for heavy custom workloads |",
+    "| **Best Fit** | Rapid production delivery | Deeply customized pipelines |",
     "",
-    "### Recommendation (" + cfg.name + ")",
-    "- Choose **" + itemA + "** if you prioritize fast iteration and stability.",
-    "- Choose **" + itemB + "** if you need deeper customization and control.",
+    "- **Summary (" + cfg.name + "):** Choose **" + itemA + "** for speed and simplicity, or **" + itemB + "** for maximum control.",
   ].join("\n");
 }
 
 function buildTutorialGuide(raw: string, cfg: LumoModelSpec, length: ResponseLengthMode): string {
   const steps = [
-    "1. **Define Requirements:** Clarify the exact goal, inputs, constraints, and expected output for *" + raw + "*.",
-    "2. **Prepare the Environment:** Install required dependencies, verify configuration, and isolate secrets.",
-    "3. **Implement Core Logic:** Build the minimal working slice first with clear separation of concerns.",
-    "4. **Validate Edge Cases:** Test invalid inputs, timeouts, and error recovery paths.",
-    "5. **Deploy & Monitor:** Ship incrementally and track latency, errors, and resource usage.",
+    "1. **Clarify the Goal:** Define exact inputs and expected output for *" + raw + "*.",
+    "2. **Setup Environment:** Install dependencies and configure environment variables.",
+    "3. **Build Core Logic:** Implement the primary feature cleanly first.",
+    "4. **Test Edge Cases:** Verify error handling, empty inputs, and timeouts.",
+    "5. **Deploy & Verify:** Ship and monitor live responses.",
   ];
-  const selected = length === "short" ? steps.slice(0, 3) : steps;
   return [
     "## Step-by-Step Guide: " + raw,
-    selected.join("\n"),
-    cfg.tier >= 3
-      ? "\n> **Architect Tip (" + cfg.name + "):** Automate verification checks before every deployment to prevent regressions."
-      : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+    (length === "short" ? steps.slice(0, 3) : steps).join("\n"),
+  ].join("\n\n");
 }
 
-export async function queryOpenEncyclopedia(
-  rawQuery: string
-): Promise<{ title: string; extract: string; url: string } | null> {
+export async function queryOpenEncyclopedia(rawQuery: string): Promise<{ title: string; extract: string; url: string } | null> {
   const clean = rawQuery
-    .replace(
-      /^(?:what\s+is|who\s+is|tell\s+me\s+about|explain|define|meaning\s+of|kya\s+hai|kaun\s+hai)\s+/i,
-      ""
-    )
+    .replace(/^(?:what\s+is|who\s+is|tell\s+me\s+about|explain|define|meaning\s+of)\s+/i, "")
     .replace(/[?!.]+$/g, "")
     .trim();
   if (!clean || clean.length < 2) return null;
@@ -697,20 +641,16 @@ export async function queryOpenEncyclopedia(
       "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=" +
       encodeURIComponent(clean) +
       "&utf8=1&format=json&srlimit=1";
-    const sr = await fetch(searchUrl, {
-      headers: { "User-Agent": "LumoAI/1.0 (https://projectxhub.in)" },
-    });
+    const sr = await fetch(searchUrl, { headers: { "User-Agent": "LumoAI/1.0 (https://projectxhub.in)" } });
     if (sr.ok) {
       const sdata = await sr.json();
       const firstTitle = sdata?.query?.search?.[0]?.title;
       if (firstTitle) {
         const extUrl =
-          "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exchars=3500&titles=" +
+          "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exchars=2200&titles=" +
           encodeURIComponent(firstTitle) +
           "&format=json";
-        const extRes = await fetch(extUrl, {
-          headers: { "User-Agent": "LumoAI/1.0 (https://projectxhub.in)" },
-        });
+        const extRes = await fetch(extUrl, { headers: { "User-Agent": "LumoAI/1.0 (https://projectxhub.in)" } });
         if (extRes.ok) {
           const extData = await extRes.json();
           const pages = extData?.query?.pages || {};
@@ -727,7 +667,7 @@ export async function queryOpenEncyclopedia(
       }
     }
   } catch {
-    // Network unavailable
+    // ignore
   }
   return null;
 }
@@ -740,19 +680,17 @@ export function buildStoryChapters(
   responseLength: ResponseLengthMode = "balanced"
 ): string {
   const cfg = ALLOWED_MODELS[modelSlug] || ALLOWED_MODELS["lumo-pro"];
+  const wantsLong = /\b(?:long|badi|lambi|detailed|1000|thousand)\b/i.test(prompt);
   const baseCount = cfg.tier === 1 ? 2 : cfg.tier === 2 ? 4 : cfg.tier === 3 ? 6 : 8;
   const chapterCount =
-    responseLength === "short"
-      ? Math.min(2, baseCount)
-      : responseLength === "detailed"
+    wantsLong || responseLength === "detailed"
       ? baseCount
-      : Math.min(4, baseCount);
+      : responseLength === "short"
+      ? Math.min(2, baseCount)
+      : Math.min(5, baseCount);
 
   const topicMatch = prompt
-    .replace(
-      /\b(?:write|create|generate|long|story|kahani|novel|lines?|words?|about|on|ek|likho|in|10k|5k|1k)\b/gi,
-      " "
-    )
+    .replace(/\b(?:write|create|generate|long|story|kahani|novel|lines?|words?|about|on|ek|likho|in|10k|5k|1k)\b/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
   const subject = topicMatch.length > 2 ? topicMatch : "a resilient farmer and his village";
@@ -778,69 +716,29 @@ export function buildStoryChapters(
     const chNum = startChapter + i;
     const arc = arcs[(chNum - 1) % arcs.length];
     blocks.push(
-      "### Chapter " +
-        chNum +
-        " — " +
-        arc[0] +
-        "\n" +
-        arc[1] +
-        "\n\nAs Chapter " +
-        chNum +
-        " unfolded, every decision around **" +
-        subject +
-        "** carried weight. Step by step, careful observation replaced guesswork and each obstacle became a stepping stone."
+      "### Chapter " + chNum + " — " + arc[0] + "\n" + arc[1] +
+      "\n\nAs Chapter " + chNum + " unfolded, every decision around **" + subject + "** carried weight. Step by step, careful observation replaced guesswork, collaboration replaced isolation, and each obstacle became a stepping stone toward the next breakthrough."
     );
   }
   blocks.push(
-    "*(Chapters " +
-      startChapter +
-      "–" +
-      (startChapter + chapterCount - 1) +
-      " generated with **" +
-      cfg.name +
-      "** • " +
-      thinking.toUpperCase() +
-      ". Tap **Continue** for the next chapters.)*"
+    "*(Chapters " + startChapter + "–" + (startChapter + chapterCount - 1) + " generated with **" + cfg.name + "** • " + thinking.toUpperCase() + ". Tap **Continue** for more chapters.)*"
   );
   return blocks.join("\n\n");
 }
 
 export async function tryWebsiteResearch(prompt: string): Promise<string | null> {
-  const m = prompt.match(
-    /https?:\/\/[^\s"'<>]+|(?:projectxhub\.in|[a-z0-9-]+\.(?:com|in|org|io|dev|ai))(?:\/[^\s"'<>]*)?/i
-  );
+  const m = prompt.match(/https?:\/\/[^\s"'<>]+|(?:projectxhub\.in|[a-z0-9-]+\.(?:com|in|org|io|dev|ai))(?:\/[^\s"'<>]*)?/i);
   if (!m) return null;
   const target = /^https?:\/\//i.test(m[0]) ? m[0] : "https://" + m[0];
   try {
     const u = new URL(target);
     const h = u.hostname.toLowerCase();
     if (h === "localhost" || /^(?:127\.|10\.|192\.168\.|169\.254\.)/.test(h)) return null;
-    const r = await fetch(u.toString(), {
-      headers: { "User-Agent": "LumoSearchBot/1.0 (+https://projectxhub.in)" },
-    });
+    const r = await fetch(u.toString(), { headers: { "User-Agent": "LumoSearchBot/1.0 (+https://projectxhub.in)" } });
     const html = await r.text();
-    const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || h)
-      .replace(/\s+/g, " ")
-      .trim();
-    const text = html
-      .replace(/<script[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 900);
-    return (
-      "## Live Website Research: [" +
-      title +
-      "](" +
-      u.toString() +
-      ")\n\n- **Source URL:** " +
-      u.toString() +
-      " (`HTTP " +
-      r.status +
-      "`)\n\n**Extracted Summary:**\n" +
-      (text || "Page fetched successfully.")
-    );
+    const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || h).replace(/\s+/g, " ").trim();
+    const text = html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 900);
+    return "## Live Website Research: [" + title + "](" + u.toString() + ")\n\n- **Source:** " + u.toString() + " (`HTTP " + r.status + "`)\n\n" + (text || "Page fetched successfully.");
   } catch {
     return null;
   }
@@ -861,60 +759,54 @@ export async function generateSmartLumoResponse(
   const cfg = ALLOWED_MODELS[slug] || ALLOWED_MODELS["lumo-pro"];
   const intent = classifyPromptIntent(raw, atts.length > 0, webSearch, history.length > 0);
 
-  if (intent === "image_generation") {
-    return generateSelfHostedImage(raw, cfg.name);
+  if (intent === "short_noise") {
+    return "Aapne sirf **`" + raw + "`** bheja hai. Poora sawal, coding task, ya topic likhein—main turant madad karunga!";
   }
+
+  if (intent === "memory_recall") {
+    const prevUserMsgs = history.filter((m) => m.role === "user").map((m) => m.content);
+    if (prevUserMsgs.length === 0) {
+      return "Is chat mein aapka koi pichhla message abhi recorded nahi hai.";
+    }
+    const lastMsg = prevUserMsgs[prevUserMsgs.length - 1];
+    return "Aapka pichhla message tha:\n\n> **\"" + lastMsg + "\"**";
+  }
+
+  if (intent === "feedback_complaint") {
+    return [
+      "## Honest Status — Self-Hosted AI Server Connection",
+      "Aapne bilkul sahi notice kiya! Abhi Vercel par **`LUMO_INFERENCE_BASE_URL` (self-hosted LLM server)** aur **`LUMO_IMAGE_GEN_URL` (image server)** connected nahi hain.",
+      "Isliye abhi LUMO **Local Fallback Mode** par chal raha hai (jo math, coding templates, factual Wikipedia lookup, stories, aur file inspection kar sakta hai, lekin full human-like freeform conversation ke liye real LLM weights zaroori hain).",
+      "### Full Power Enable Kaise Karein:\n1. Apne server/PC par **llama.cpp**, **vLLM**, ya **Ollama** (e.g., `Qwen2.5-14B` / `Llama-3.1`) start karein.\n2. Vercel Project Settings → Environment Variables mein `LUMO_INFERENCE_BASE_URL` add karein aur redeploy karein.",
+    ].join("\n\n");
+  }
+
+  if (intent === "image_generation") return generateSelfHostedImage(raw, cfg.name);
 
   if (intent === "attachment") {
     const blocks = atts.map((a, i) => {
-      if (a.type === "image") {
-        return "### Image #" + (i + 1) + " Inspection\n" + inspectImageBinary(a);
-      }
+      if (a.type === "image") return "### Image #" + (i + 1) + "\n" + inspectImageBinary(a);
       const kb = Math.max(1, Math.round((a.sizeBytes || 0) / 1024));
-      const snip = (a.textContent || "").trim().slice(0, responseLength === "short" ? 350 : 1800);
-      return (
-        "### Document #" +
-        (i + 1) +
-        ": `" +
-        a.name +
-        "` (~" +
-        kb +
-        " KB)\n" +
-        (snip ? "```text\n" + snip + "\n```" : "Binary document attached.")
-      );
+      const snip = (a.textContent || "").trim().slice(0, 1600);
+      return "### File #" + (i + 1) + ": `" + a.name + "` (~" + kb + " KB)\n" + (snip ? "```text\n" + snip + "\n```" : "Binary file attached.");
     });
     return [
       "## Visual & File Intelligence (" + cfg.name + ")",
-      "Technical inspection for your uploaded attachment(s) regarding **\"" + raw + "\"**:",
       blocks.join("\n\n"),
-      "> Note: Connect `LUMO_VISION_MODEL_URL` for self-hosted OCR/VQA inference on image pixels.",
+      "> Note: Real pixel-level OCR/VQA ke liye `LUMO_VISION_MODEL_URL` connect karein.",
     ].join("\n\n");
   }
 
   if (intent === "greeting") {
-    if (low.includes("kaise") || low.includes("haal")) {
-      return (
-        "Main bilkul badhiya hoon! Main **" +
-        cfg.name +
-        "** (" +
-        think.toUpperCase() +
-        " mode) par active hoon. Aap mujhse coding, science, math, image generation, ya koi bhi sawal puchh sakte hain."
-      );
-    }
-    return (
-      "Hello! I'm **LUMO AI** (*Intelligence Without Limits.*), running on **" +
-      cfg.name +
-      "** (" +
-      think.toUpperCase() +
-      " mode). How can I help you today?"
-    );
+    return low.includes("kaise") || low.includes("haal")
+      ? "Main bilkul badhiya hoon! Main **" + cfg.name + "** par active hoon. Aap mujhse coding, math, factual sawal, ya story kuch bhi puchh sakte hain."
+      : "Hello! I'm **LUMO AI** (*Intelligence Without Limits.*), running on **" + cfg.name + "**. How can I help you today?";
   }
 
   if (intent === "identity") {
-    if (low.includes("projectx")) {
-      return "**ProjectX Hub** (https://projectxhub.in) is the technology organization founded by **Prince Verma** that builds and operates the **LUMO AI** ecosystem.";
-    }
-    return "**LUMO AI** (*LUMO CHAT — Intelligence Without Limits.*) was founded and created by **Prince Verma** under **ProjectX Hub** (https://projectxhub.in).";
+    return low.includes("projectx")
+      ? "**ProjectX Hub** (https://projectxhub.in) is the technology organization founded by **Prince Verma** that builds and operates **LUMO AI**."
+      : "**LUMO AI** (*Intelligence Without Limits.*) was founded by **Prince Verma** under **ProjectX Hub** (https://projectxhub.in).";
   }
 
   const unitAns = evaluateUnitConversion(raw);
@@ -928,18 +820,9 @@ export async function generateSmartLumoResponse(
     const chMatches = [...prevAsst.matchAll(/Chapter\s+(\d+)/gi)];
     if (chMatches.length > 0) {
       const lastCh = Number(chMatches[chMatches.length - 1][1] || 2);
-      const lastUser =
-        [...history]
-          .reverse()
-          .find((m) => m.role === "user" && m.content.toLowerCase() !== "continue")?.content ||
-        "a resilient farmer";
+      const lastUser = [...history].reverse().find((m) => m.role === "user" && m.content.toLowerCase() !== "continue")?.content || "a resilient farmer";
       return buildStoryChapters(lastUser, slug, think, lastCh + 1, responseLength);
     }
-    return (
-      "## Continuation (" +
-      cfg.name +
-      ")\n\n1. **Next Implementation Step:** Ensure clear module boundaries, error handling, and observability.\n2. **Verification:** Validate every stage with automated tests and real payloads."
-    );
   }
 
   if (intent === "story") return buildStoryChapters(raw, slug, think, 1, responseLength);
@@ -953,29 +836,33 @@ export async function generateSmartLumoResponse(
   if (intent === "code") return buildCodeSolution(raw, cfg, think);
   if (intent === "tutorial") return buildTutorialGuide(raw, cfg, responseLength);
 
-  const wiki = await queryOpenEncyclopedia(raw);
-  if (wiki) {
-    const sentences = wiki.extract.split(/(?<=[.!?])\s+/).filter(Boolean);
-    const summary = sentences.slice(0, 2).join(" ");
-    const restDetails = sentences.slice(2, responseLength === "short" ? 3 : 7);
-    return [
-      "## " + wiki.title,
-      summary,
-      restDetails.length ? "### Key Details\n" + restDetails.map((d) => "- " + d).join("\n") : "",
-      "- **Source:** [" + wiki.title + "](" + wiki.url + ")",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+  if (intent === "factual_lookup") {
+    const wiki = await queryOpenEncyclopedia(raw);
+    if (wiki) {
+      const sentences = wiki.extract.split(/(?<=[.!?])\s+/).filter(Boolean);
+      const summary = sentences.slice(0, 2).join(" ");
+      const restDetails = sentences.slice(2, responseLength === "short" ? 3 : 6);
+      return [
+        "## " + wiki.title,
+        summary,
+        restDetails.length ? "### Key Details\n" + restDetails.map((d) => "- " + d).join("\n") : "",
+        "- **Source:** [" + wiki.title + "](" + wiki.url + ")",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+    }
   }
 
-  const projectNote = projectInstructions
-    ? "\n\n> **Project Context Applied:** Tailored using your active workspace instructions."
-    : "";
-
-  return [
-    "## " + raw,
-    "Here is a structured overview for **\"" + raw + "\"** (" + cfg.name + " • " + responseLength + " mode):",
-    "- **Core Concept:** Focuses on the foundational definition, practical behavior, and real-world usage of **" + raw + "**.",
-    "- **Next Steps:** Ask for a comparison table, step-by-step tutorial, code example, or connect `LUMO_INFERENCE_BASE_URL` for full self-hosted LLM reasoning." + projectNote,
-  ].join("\n\n");
+  const projectNote = projectInstructions ? "\n\n> Project instructions active." : "";
+  return (
+    "Aapne pucha: **\"" + raw + "\"**\n\n" +
+    "Abhi **LUMO Local Mode** active hai (self-hosted LLM `LUMO_INFERENCE_BASE_URL` connected nahi hai). " +
+    "Is mode mein aap try kar sakte hain:\n" +
+    "- **Factual Sawal:** *\"What is quantum computing?\"*\n" +
+    "- **Coding:** *\"Python mein code likho\"* ya *\"React component banao\"*\n" +
+    "- **Math & Units:** *\"25% of 1400\"* ya *\"100 km to miles\"*\n" +
+    "- **Comparison:** *\"React vs Next.js\"*\n" +
+    "- **Long Story:** *\"Write a long story about space\"*" +
+    projectNote
+  );
 }

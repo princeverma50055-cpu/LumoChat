@@ -1,5 +1,5 @@
 """
-LUMO Self-Hosted Inference Engine Client (Stage 5)
+LUMO Self-Hosted Inference Engine Client (Production v2)
 Strictly self-hosted inference via:
 1. llama.cpp (HTTP server or llama-cpp-python local GGUF weights)
 2. vLLM (Self-hosted OpenAI-compatible GPU server)
@@ -96,7 +96,8 @@ class HardwareDetector:
 class SelfHostedInferenceClient:
     """
     Production self-hosted inference engine client supporting llama.cpp, vLLM, and local Ollama.
-    Includes request queue tracking, cancellation tokens, timeout enforcement, and zero-external-API guardrails.
+    Includes request queue tracking, cancellation tokens, timeout enforcement, retries,
+    telemetry, and zero-external-API guardrails.
     """
 
     def __init__(
@@ -106,6 +107,7 @@ class SelfHostedInferenceClient:
         model_weights_path: Optional[str] = None,
         timeout_seconds: float = 60.0,
         max_queue_size: int = 64,
+        max_retries: int = 2,
     ) -> None:
         self.backend_type_raw = (
             backend_type or os.getenv("LUMO_INFERENCE_BACKEND", "").strip().lower()
@@ -116,6 +118,7 @@ class SelfHostedInferenceClient:
             or os.getenv("LUMO_VLLM_URL", "").strip()
             or os.getenv("LUMO_OLLAMA_URL", "").strip()
             or os.getenv("LUMO_INFERENCE_URL", "").strip()
+            or os.getenv("LUMO_INFERENCE_BASE_URL", "").strip()
         )
         self.model_weights_path = (
             model_weights_path or os.getenv("LUMO_MODEL_WEIGHTS_PATH", "").strip()
@@ -124,6 +127,7 @@ class SelfHostedInferenceClient:
             os.getenv("LUMO_INFERENCE_TIMEOUT", str(timeout_seconds))
         )
         self.max_queue_size = max_queue_size
+        self.max_retries = max(0, max_retries)
 
         self._lock = threading.Lock()
         self._active_requests: int = 0
@@ -132,6 +136,13 @@ class SelfHostedInferenceClient:
         self._test_transport: Optional[
             Callable[[InferenceRequestContract], InferenceResponseContract]
         ] = None
+
+        # Runtime Telemetry
+        self._total_requests: int = 0
+        self._failed_requests: int = 0
+        self._total_latency_ms: float = 0.0
+        self._total_tps: float = 0.0
+        self._completed_requests: int = 0
 
         if self.endpoint_url:
             self._validate_self_hosted_url(self.endpoint_url)
@@ -149,6 +160,16 @@ class SelfHostedInferenceClient:
                     f"SECURITY VIOLATION (Rule 16): External hosted AI provider '{host}' is strictly forbidden in LUMO."
                 )
 
+    def _resolve_chat_completions_url(self, backend: InferenceBackendType) -> str:
+        base = self.endpoint_url.rstrip("/")
+        if backend == InferenceBackendType.OLLAMA_LOCAL and not base.endswith("/v1"):
+            return f"{base}/v1/chat/completions"
+        if base.endswith("/chat/completions"):
+            return base
+        if base.endswith("/v1"):
+            return f"{base}/chat/completions"
+        return f"{base}/v1/chat/completions"
+
     def resolve_backend_type(self) -> InferenceBackendType:
         if self._test_transport is not None:
             return InferenceBackendType.LLAMA_CPP
@@ -162,7 +183,7 @@ class SelfHostedInferenceClient:
             return InferenceBackendType.OLLAMA_LOCAL
         if (
             self.endpoint_url
-            and "8000" in self.endpoint_url
+            and ("8000" in self.endpoint_url or "8001" in self.endpoint_url)
             and self.backend_type_raw == "vllm"
         ):
             return InferenceBackendType.VLLM
@@ -180,6 +201,8 @@ class SelfHostedInferenceClient:
 
     def cancel_request(self, request_id: str) -> bool:
         with self._lock:
+            if len(self._cancelled_requests) > 1000:
+                self._cancelled_requests.clear()
             self._cancelled_requests.add(request_id)
         return True
 
@@ -187,13 +210,49 @@ class SelfHostedInferenceClient:
         with self._lock:
             return request_id in self._cancelled_requests
 
+    def _clear_cancelled(self, request_id: str) -> None:
+        with self._lock:
+            self._cancelled_requests.discard(request_id)
+
     def queue_depth(self) -> int:
         with self._lock:
             return self._active_requests
 
+    def get_metrics(self) -> Dict[str, Any]:
+        with self._lock:
+            avg_lat = (
+                round(self._total_latency_ms / self._completed_requests, 2)
+                if self._completed_requests > 0
+                else 0.0
+            )
+            avg_tps = (
+                round(self._total_tps / self._completed_requests, 2)
+                if self._completed_requests > 0
+                else 0.0
+            )
+            return {
+                "active_requests": self._active_requests,
+                "total_requests": self._total_requests,
+                "completed_requests": self._completed_requests,
+                "failed_requests": self._failed_requests,
+                "avg_latency_ms": avg_lat,
+                "avg_tokens_per_second": avg_tps,
+            }
+
+    def _record_success(self, latency_ms: float, tps: float) -> None:
+        with self._lock:
+            self._completed_requests += 1
+            self._total_latency_ms += latency_ms
+            self._total_tps += tps
+
+    def _record_failure(self) -> None:
+        with self._lock:
+            self._failed_requests += 1
+
     def check_health(self) -> Dict[str, Any]:
         hw = HardwareDetector.detect()
         backend = self.resolve_backend_type()
+        metrics = self.get_metrics()
 
         if not self.is_configured():
             return {
@@ -201,6 +260,7 @@ class SelfHostedInferenceClient:
                 "healthy": False,
                 "backend": backend.value,
                 "queue_depth": self.queue_depth(),
+                "metrics": metrics,
                 "hardware": hw,
                 "detail": "No self-hosted model endpoint or GGUF weight file is configured.",
             }
@@ -211,6 +271,7 @@ class SelfHostedInferenceClient:
                 "healthy": True,
                 "backend": backend.value,
                 "queue_depth": self.queue_depth(),
+                "metrics": metrics,
                 "hardware": hw,
             }
 
@@ -225,6 +286,7 @@ class SelfHostedInferenceClient:
                 "backend": InferenceBackendType.LLAMA_CPP.value,
                 "weights_path": self.model_weights_path,
                 "queue_depth": self.queue_depth(),
+                "metrics": metrics,
                 "hardware": hw,
             }
 
@@ -241,6 +303,7 @@ class SelfHostedInferenceClient:
                             "backend": backend.value,
                             "endpoint": self.endpoint_url,
                             "queue_depth": self.queue_depth(),
+                            "metrics": metrics,
                             "hardware": hw,
                         }
             except Exception:
@@ -252,6 +315,7 @@ class SelfHostedInferenceClient:
             "backend": backend.value,
             "endpoint": self.endpoint_url,
             "queue_depth": self.queue_depth(),
+            "metrics": metrics,
             "hardware": hw,
             "detail": f"Configured self-hosted inference server at {self.endpoint_url} is unreachable.",
         }
@@ -276,6 +340,7 @@ class SelfHostedInferenceClient:
             )
 
         if self.is_cancelled(request.request_id):
+            self._clear_cancelled(request.request_id)
             return InferenceResponseContract(
                 request_id=request.request_id,
                 model_id=request.model_id,
@@ -299,18 +364,28 @@ class SelfHostedInferenceClient:
                     ),
                 )
             self._active_requests += 1
+            self._total_requests += 1
 
         start_ts = time.perf_counter()
         try:
             if self._test_transport is not None:
-                return self._test_transport(request)
+                resp = self._test_transport(request)
+                if resp.error is None:
+                    self._record_success(resp.latency_ms or 1.0, resp.tokens_per_second or 1.0)
+                else:
+                    self._record_failure()
+                return resp
 
             if self.endpoint_url:
                 self._validate_self_hosted_url(self.endpoint_url)
-                return self._call_http_inference(request, backend, start_ts)
+                resp = self._call_http_inference_with_retry(request, backend, start_ts)
+                self._record_success(resp.latency_ms, resp.tokens_per_second)
+                return resp
 
             if self.model_weights_path:
-                return self._call_local_llama_cpp_weights(request, start_ts)
+                resp = self._call_local_llama_cpp_weights(request, start_ts)
+                self._record_success(resp.latency_ms, resp.tokens_per_second)
+                return resp
 
             return InferenceResponseContract(
                 request_id=request.request_id,
@@ -324,8 +399,10 @@ class SelfHostedInferenceClient:
                 ),
             )
         except PermissionError:
+            self._record_failure()
             raise
         except Exception as exc:
+            self._record_failure()
             latency_ms = (time.perf_counter() - start_ts) * 1000.0
             logger.error("Self-hosted inference error: %s", exc)
             return InferenceResponseContract(
@@ -345,6 +422,37 @@ class SelfHostedInferenceClient:
         finally:
             with self._lock:
                 self._active_requests = max(0, self._active_requests - 1)
+            self._clear_cancelled(request.request_id)
+
+    def _call_http_inference_with_retry(
+        self,
+        request: InferenceRequestContract,
+        backend: InferenceBackendType,
+        start_ts: float,
+    ) -> InferenceResponseContract:
+        last_exc: Optional[Exception] = None
+        for attempt in range(self.max_retries + 1):
+            if self.is_cancelled(request.request_id):
+                return InferenceResponseContract(
+                    request_id=request.request_id,
+                    model_id=request.model_id,
+                    backend=backend,
+                    content="",
+                    finish_reason="cancelled",
+                )
+            try:
+                return self._call_http_inference(request, backend, start_ts)
+            except urllib.error.HTTPError as exc:
+                last_exc = exc
+                if exc.code not in (502, 503, 504) or attempt == self.max_retries:
+                    raise
+                time.sleep(0.35 * (attempt + 1))
+            except Exception as exc:
+                last_exc = exc
+                if attempt == self.max_retries:
+                    raise
+                time.sleep(0.35 * (attempt + 1))
+        raise last_exc or RuntimeError("Inference failed after retries")
 
     def _call_http_inference(
         self,
@@ -352,17 +460,8 @@ class SelfHostedInferenceClient:
         backend: InferenceBackendType,
         start_ts: float,
     ) -> InferenceResponseContract:
-        base = self.endpoint_url.rstrip("/")
-        if backend == InferenceBackendType.OLLAMA_LOCAL and not base.endswith("/v1"):
-            url = f"{base}/v1/chat/completions"
-        elif base.endswith("/chat/completions"):
-            url = base
-        elif base.endswith("/v1"):
-            url = f"{base}/chat/completions"
-        else:
-            url = f"{base}/v1/chat/completions"
-
-        payload = {
+        url = self._resolve_chat_completions_url(backend)
+        payload: Dict[str, Any] = {
             "model": request.model_id,
             "messages": request.messages,
             "max_tokens": request.max_tokens,
@@ -418,11 +517,7 @@ class SelfHostedInferenceClient:
             finish_reason=finish_reason,
         )
 
-    def _call_local_llama_cpp_weights(
-        self,
-        request: InferenceRequestContract,
-        start_ts: float,
-    ) -> InferenceResponseContract:
+    def _get_or_load_llama_cpp(self) -> Any:
         if not Path(self.model_weights_path).is_file():
             raise InferenceConfigurationError(
                 LumoErrorCode.MODEL_NOT_CONFIGURED,
@@ -438,10 +533,19 @@ class SelfHostedInferenceClient:
         if self._llama_cpp_instance is None:
             self._llama_cpp_instance = Llama(
                 model_path=self.model_weights_path,
-                n_ctx=int(os.getenv("LUMO_CONTEXT_WINDOW", "4096")),
+                n_ctx=int(os.getenv("LUMO_CONTEXT_WINDOW", "8192")),
+                n_gpu_layers=int(os.getenv("LUMO_GPU_LAYERS", "-1")),
                 verbose=False,
             )
-        result = self._llama_cpp_instance.create_chat_completion(
+        return self._llama_cpp_instance
+
+    def _call_local_llama_cpp_weights(
+        self,
+        request: InferenceRequestContract,
+        start_ts: float,
+    ) -> InferenceResponseContract:
+        llm = self._get_or_load_llama_cpp()
+        result = llm.create_chat_completion(
             messages=request.messages,
             max_tokens=request.max_tokens,
             temperature=request.temperature,
@@ -478,14 +582,13 @@ class SelfHostedInferenceClient:
         for idx, word in enumerate(words):
             if self.is_cancelled(request.request_id):
                 break
-            token = word if idx == len(words) - 1 else f"{word} "
-            yield token
+            yield word if idx == len(words) - 1 else f"{word} "
 
 
 class AIInferenceClient(SelfHostedInferenceClient):
     """
-    Unified async adapter for self-hosted llama.cpp, vLLM, and Ollama runtimes.
-    Never fabricates or scripts answers: raises InferenceConfigurationError when unconfigured or unreachable.
+    Unified async adapter for self-hosted llama.cpp, vLLM, and Ollama runtimes
+    with true token-by-token SSE streaming and connection pooling.
     """
 
     def __init__(
@@ -502,6 +605,15 @@ class AIInferenceClient(SelfHostedInferenceClient):
             timeout_seconds=timeout_seconds,
         )
         self._loaded_models: set[str] = set()
+        self._async_http: Optional[httpx.AsyncClient] = None
+
+    def _get_async_http(self) -> httpx.AsyncClient:
+        if self._async_http is None or self._async_http.is_closed:
+            self._async_http = httpx.AsyncClient(
+                timeout=httpx.Timeout(self.timeout_seconds, connect=10.0),
+                limits=httpx.Limits(max_connections=64, max_keepalive_connections=24),
+            )
+        return self._async_http
 
     def load_model(self, model_slug: str) -> Dict[str, Any]:
         health = self.check_health()
@@ -524,6 +636,9 @@ class AIInferenceClient(SelfHostedInferenceClient):
     async def shutdown(self) -> None:
         self._loaded_models.clear()
         self._llama_cpp_instance = None
+        if self._async_http is not None and not self._async_http.is_closed:
+            await self._async_http.aclose()
+            self._async_http = None
 
     async def stream_chat_completion(
         self,
@@ -532,9 +647,11 @@ class AIInferenceClient(SelfHostedInferenceClient):
         temperature: float = 0.7,
         max_tokens: int = 2048,
         stop_sequences: Optional[List[str]] = None,
+        request_id: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
+        req_id = request_id or f"req-{uuid.uuid4().hex[:12]}"
         req_contract = InferenceRequestContract(
-            request_id=f"req-{uuid.uuid4().hex[:12]}",
+            request_id=req_id,
             model_id=model_config.slug,
             messages=messages,
             max_tokens=min(max_tokens, getattr(model_config, "max_output_tokens", 32768)),
@@ -543,18 +660,127 @@ class AIInferenceClient(SelfHostedInferenceClient):
             timeout_seconds=self.timeout_seconds,
         )
 
-        resp = await asyncio.to_thread(self.generate_contract, req_contract)
-        if resp.error is not None:
+        if not self.is_configured():
             raise InferenceConfigurationError(
-                resp.error.error_code,
-                f"[{resp.error.error_code.value}] Self-hosted inference for '{model_config.slug}' is BLOCKED: {resp.error.message}",
+                LumoErrorCode.MODEL_NOT_CONFIGURED,
+                f"[{LumoErrorCode.MODEL_NOT_CONFIGURED.value}] Self-hosted inference for '{model_config.slug}' is not configured.",
             )
 
-        words = resp.content.split(" ")
-        for idx, word in enumerate(words):
-            if self.is_cancelled(req_contract.request_id):
-                break
-            yield word if idx == len(words) - 1 else f"{word} "
+        # 1. Test transport path (for unit tests)
+        if self._test_transport is not None:
+            resp = await asyncio.to_thread(self.generate_contract, req_contract)
+            if resp.error is not None:
+                raise InferenceConfigurationError(
+                    resp.error.error_code,
+                    f"[{resp.error.error_code.value}] Self-hosted inference for '{model_config.slug}' is BLOCKED: {resp.error.message}",
+                )
+            words = resp.content.split(" ")
+            for idx, word in enumerate(words):
+                if self.is_cancelled(req_id):
+                    break
+                yield word if idx == len(words) - 1 else f"{word} "
+            return
+
+        # 2. Real async SSE streaming from self-hosted HTTP server (llama.cpp / vLLM / Ollama)
+        if self.endpoint_url:
+            self._validate_self_hosted_url(self.endpoint_url)
+            backend = self.resolve_backend_type()
+            url = self._resolve_chat_completions_url(backend)
+            payload: Dict[str, Any] = {
+                "model": req_contract.model_id,
+                "messages": req_contract.messages,
+                "max_tokens": req_contract.max_tokens,
+                "temperature": req_contract.temperature,
+                "top_p": req_contract.top_p,
+                "stream": True,
+            }
+            if req_contract.stop_sequences:
+                payload["stop"] = req_contract.stop_sequences
+
+            with self._lock:
+                self._active_requests += 1
+                self._total_requests += 1
+
+            start_ts = time.perf_counter()
+            emitted_chunks = 0
+            try:
+                client = self._get_async_http()
+                async with client.stream(
+                    "POST",
+                    url,
+                    json=payload,
+                    headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
+                ) as response:
+                    if response.status_code >= 400:
+                        body = await response.aread()
+                        raise InferenceConfigurationError(
+                            LumoErrorCode.AI_SERVICE_UNAVAILABLE,
+                            f"[{LumoErrorCode.AI_SERVICE_UNAVAILABLE.value}] Upstream returned HTTP {response.status_code}: {body.decode('utf-8', 'ignore')[:200]}",
+                        )
+
+                    async for line in response.aiter_lines():
+                        if self.is_cancelled(req_id):
+                            break
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if not data_str or data_str == "[DONE]":
+                            break
+                        try:
+                            parsed = json.loads(data_str)
+                            delta = (
+                                parsed.get("choices", [{}])[0]
+                                .get("delta", {})
+                                .get("content")
+                                or parsed.get("content")
+                                or ""
+                            )
+                            if delta:
+                                emitted_chunks += 1
+                                yield delta
+                        except json.JSONDecodeError:
+                            continue
+
+                latency_ms = (time.perf_counter() - start_ts) * 1000.0
+                tps = (emitted_chunks / (latency_ms / 1000.0)) if latency_ms > 0 else 0.0
+                self._record_success(latency_ms, tps)
+            except InferenceConfigurationError:
+                self._record_failure()
+                raise
+            except Exception as exc:
+                self._record_failure()
+                raise InferenceConfigurationError(
+                    LumoErrorCode.AI_SERVICE_UNAVAILABLE,
+                    f"[{LumoErrorCode.AI_SERVICE_UNAVAILABLE.value}] Streaming failed for '{model_config.slug}': {exc}",
+                ) from exc
+            finally:
+                with self._lock:
+                    self._active_requests = max(0, self._active_requests - 1)
+                self._clear_cancelled(req_id)
+            return
+
+        # 3. Local GGUF weights streaming via llama-cpp-python
+        if self.model_weights_path:
+            llm = await asyncio.to_thread(self._get_or_load_llama_cpp)
+            stream_iter = llm.create_chat_completion(
+                messages=req_contract.messages,
+                max_tokens=req_contract.max_tokens,
+                temperature=req_contract.temperature,
+                top_p=req_contract.top_p,
+                stream=True,
+            )
+            for chunk in stream_iter:
+                if self.is_cancelled(req_id):
+                    break
+                delta = (
+                    chunk.get("choices", [{}])[0]
+                    .get("delta", {})
+                    .get("content")
+                    or ""
+                )
+                if delta:
+                    yield delta
+            return
 
 
 ai_client = AIInferenceClient()

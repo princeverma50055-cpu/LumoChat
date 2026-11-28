@@ -3,7 +3,9 @@ export type ResponseLengthMode = "short" | "balanced" | "detailed";
 export type DetectedIntent =
   | "greeting"
   | "identity"
+  | "image_generation"
   | "math"
+  | "unit_conversion"
   | "comparison"
   | "tutorial"
   | "code"
@@ -125,20 +127,9 @@ const FORBIDDEN_EXTERNAL_HOSTS = new Set([
   "api.mistral.ai",
 ]);
 
-/* ============================================================================
-   SELF-HOSTED INFERENCE RESOLUTION & SECURITY GUARD
-============================================================================ */
-
-export function resolveSelfHostedInferenceUrl(): string | null {
-  const raw =
-    process.env.LUMO_INFERENCE_BASE_URL ||
-    process.env.LUMO_LLAMA_CPP_URL ||
-    process.env.LUMO_VLLM_URL ||
-    process.env.LUMO_OLLAMA_URL ||
-    "";
-  const trimmed = raw.trim().replace(/\/+$/, "");
+function assertSelfHostedUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim().replace(/\/+$/, "");
   if (!trimmed) return null;
-
   try {
     const parsed = new URL(trimmed);
     const host = parsed.hostname.toLowerCase();
@@ -157,6 +148,134 @@ export function resolveSelfHostedInferenceUrl(): string | null {
     return null;
   }
 }
+
+export function resolveSelfHostedInferenceUrl(): string | null {
+  const raw =
+    process.env.LUMO_INFERENCE_BASE_URL ||
+    process.env.LUMO_LLAMA_CPP_URL ||
+    process.env.LUMO_VLLM_URL ||
+    process.env.LUMO_OLLAMA_URL ||
+    "";
+  return assertSelfHostedUrl(raw);
+}
+
+export function resolveSelfHostedImageUrl(): string | null {
+  const raw =
+    process.env.LUMO_IMAGE_GEN_URL ||
+    process.env.LUMO_SD_WEBUI_URL ||
+    "";
+  return assertSelfHostedUrl(raw);
+}
+
+/* ============================================================================
+   SELF-HOSTED IMAGE GENERATION (Stable Diffusion WebUI / LocalAI / FLUX)
+============================================================================ */
+
+export async function generateSelfHostedImage(
+  prompt: string,
+  modelName: string
+): Promise<string> {
+  const cleanPrompt = prompt
+    .replace(
+      /^(?:generate|create|draw|make|paint|render|design)\s+(?:an?\s+)?(?:image|picture|photo|illustration|artwork|logo|wallpaper)\s*(?:of|for|about)?\s*/i,
+      ""
+    )
+    .trim();
+
+  const imgUrl = resolveSelfHostedImageUrl();
+  if (!imgUrl) {
+    return [
+      "## Image Generation (`IMAGE_MODEL_NOT_CONFIGURED`)",
+      "Your image prompt: **\"" + (cleanPrompt || prompt) + "\"**",
+      "LUMO is configured for **100% self-hosted AI**. To generate real images, connect a local Stable Diffusion WebUI (`Automatic1111`), `ComfyUI`, `FLUX`, or `LocalAI` server by setting `LUMO_IMAGE_GEN_URL` in your environment variables.",
+      "- **Supported Self-Hosted Protocols:** `/sdapi/v1/txt2img` (Automatic1111) or `/v1/images/generations` (LocalAI / sd.cpp).",
+    ].join("\n\n");
+  }
+
+  try {
+    // 1. Automatic1111 / Stable Diffusion WebUI protocol
+    if (imgUrl.includes("/sdapi/") || process.env.LUMO_SD_WEBUI_URL) {
+      const endpoint = imgUrl.endsWith("/txt2img") ? imgUrl : imgUrl + "/sdapi/v1/txt2img";
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: cleanPrompt || prompt,
+          steps: 24,
+          width: 768,
+          height: 768,
+        }),
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      const b64 = data?.images?.[0];
+      if (!b64) throw new Error("No image data returned");
+      return (
+        "## Generated Image (" +
+        modelName +
+        ")\n\n![Generated Image](data:image/png;base64," +
+        b64 +
+        ")\n\n- **Prompt:** " +
+        (cleanPrompt || prompt)
+      );
+    }
+
+    // 2. OpenAI-compatible self-hosted image server (LocalAI / sd.cpp / FLUX)
+    const endpoint = imgUrl.endsWith("/images/generations")
+      ? imgUrl
+      : imgUrl.endsWith("/v1")
+      ? imgUrl + "/images/generations"
+      : imgUrl + "/v1/images/generations";
+
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prompt: cleanPrompt || prompt,
+        n: 1,
+        size: "1024x1024",
+        response_format: "b64_json",
+      }),
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    const first = data?.data?.[0];
+    if (first?.b64_json) {
+      return (
+        "## Generated Image (" +
+        modelName +
+        ")\n\n![Generated Image](data:image/png;base64," +
+        first.b64_json +
+        ")\n\n- **Prompt:** " +
+        (cleanPrompt || prompt)
+      );
+    }
+    if (first?.url) {
+      return (
+        "## Generated Image (" +
+        modelName +
+        ")\n\n![Generated Image](" +
+        first.url +
+        ")\n\n- **Prompt:** " +
+        (cleanPrompt || prompt)
+      );
+    }
+    throw new Error("Empty image response");
+  } catch (err) {
+    return (
+      "## Image Service Unavailable (`AI_SERVICE_UNAVAILABLE`)\n\n" +
+      "Could not reach your self-hosted image server at `" +
+      imgUrl +
+      "` (" +
+      ((err as Error)?.message || "connection failed") +
+      ")."
+    );
+  }
+}
+
+/* ============================================================================
+   SELF-HOSTED LLM STREAMING PROXY
+============================================================================ */
 
 export function buildSystemPrompt(
   cfg: LumoModelSpec,
@@ -264,7 +383,7 @@ export async function openSelfHostedStream(
 }
 
 /* ============================================================================
-   INTENT CLASSIFICATION ENGINE
+   INTENT CLASSIFICATION & DETERMINISTIC TOOLS
 ============================================================================ */
 
 export function classifyPromptIntent(
@@ -275,6 +394,14 @@ export function classifyPromptIntent(
 ): DetectedIntent {
   if (hasAttachments) return "attachment";
   const low = raw.toLowerCase().replace(/[!.?]+$/g, "").trim();
+
+  if (
+    /\b(?:generate|create|draw|make|paint|render|design)\s+(?:an?\s+)?(?:image|picture|photo|illustration|artwork|logo|wallpaper)\b/i.test(
+      raw
+    )
+  ) {
+    return "image_generation";
+  }
 
   if (
     /^(?:hi+|hello+|hey+|namaste|hola|good\s+(?:morning|afternoon|evening))$/.test(low) ||
@@ -309,9 +436,47 @@ export function classifyPromptIntent(
   return "general";
 }
 
-/* ============================================================================
-   SAFE ARITHMETIC & MATH EVALUATOR
-============================================================================ */
+export function evaluateUnitConversion(input: string): string | null {
+  const m = input.match(
+    /(\d+(?:\.\d+)?)\s*(km|kilometers?|m|meters?|cm|miles?|kg|kilograms?|g|grams?|lb|pounds?|c|celsius|f|fahrenheit)\s+(?:to|in)\s+(km|kilometers?|m|meters?|cm|miles?|kg|kilograms?|g|grams?|lb|pounds?|c|celsius|f|fahrenheit)/i
+  );
+  if (!m) return null;
+  const val = Number(m[1]);
+  const from = m[2].toLowerCase().replace(/s$/, "");
+  const to = m[3].toLowerCase().replace(/s$/, "");
+
+  const norm = (u: string) =>
+    u === "kilometer" ? "km" : u === "meter" ? "m" : u === "kilogram" ? "kg" : u === "gram" ? "g" : u === "pound" ? "lb" : u === "celsius" ? "c" : u === "fahrenheit" ? "f" : u;
+  const f = norm(from);
+  const t = norm(to);
+
+  let out: number | null = null;
+  if (f === "c" && t === "f") out = (val * 9) / 5 + 32;
+  else if (f === "f" && t === "c") out = ((val - 32) * 5) / 9;
+  else if (f === "km" && t === "mile") out = val * 0.621371;
+  else if (f === "mile" && t === "km") out = val * 1.60934;
+  else if (f === "km" && t === "m") out = val * 1000;
+  else if (f === "m" && t === "km") out = val / 1000;
+  else if (f === "m" && t === "cm") out = val * 100;
+  else if (f === "cm" && t === "m") out = val / 100;
+  else if (f === "kg" && t === "lb") out = val * 2.20462;
+  else if (f === "lb" && t === "kg") out = val / 2.20462;
+  else if (f === "kg" && t === "g") out = val * 1000;
+  else if (f === "g" && t === "kg") out = val / 1000;
+
+  if (out === null) return null;
+  return (
+    "**Conversion Result:** `" +
+    val +
+    " " +
+    f.toUpperCase() +
+    " = " +
+    Number(out.toFixed(4)) +
+    " " +
+    t.toUpperCase() +
+    "`"
+  );
+}
 
 export function evaluateSafeArithmetic(input: string): string | null {
   const expr = input
@@ -374,10 +539,6 @@ export function evaluateSafeArithmetic(input: string): string | null {
   }
 }
 
-/* ============================================================================
-   IMAGE BINARY & EXIF INSPECTOR
-============================================================================ */
-
 export function inspectImageBinary(att: IncomingAttachment): string {
   const kb = Math.max(1, Math.round((att.sizeBytes || 0) / 1024));
   let width = 0;
@@ -418,7 +579,7 @@ export function inspectImageBinary(att: IncomingAttachment): string {
         }
       }
     } catch {
-      // Ignore malformed EXIF
+      // ignore
     }
   }
 
@@ -439,10 +600,6 @@ export function inspectImageBinary(att: IncomingAttachment): string {
       : "- **Encoding:** Standard compressed image stream",
   ].join("\n");
 }
-
-/* ============================================================================
-   MULTI-LANGUAGE CODE GENERATOR
-============================================================================ */
 
 function buildCodeSolution(raw: string, cfg: LumoModelSpec, think: string): string {
   const low = raw.toLowerCase();
@@ -481,12 +638,10 @@ function buildCodeSolution(raw: string, cfg: LumoModelSpec, think: string): stri
   ].join("\n\n");
 }
 
-/* ============================================================================
-   STRUCTURED COMPARISON & TUTORIAL GENERATORS
-============================================================================ */
-
 function buildComparisonTable(raw: string, cfg: LumoModelSpec): string {
-  const parts = raw.split(/\b(?:vs\.?|versus|and)\b/i).map((s) => s.replace(/^(?:compare|difference between)\s+/i, "").trim());
+  const parts = raw
+    .split(/\b(?:vs\.?|versus|and)\b/i)
+    .map((s) => s.replace(/^(?:compare|difference between)\s+/i, "").trim());
   const itemA = parts[0] || "Option A";
   const itemB = parts[1] || "Option B";
 
@@ -524,59 +679,6 @@ function buildTutorialGuide(raw: string, cfg: LumoModelSpec, length: ResponseLen
     .filter(Boolean)
     .join("\n\n");
 }
-
-/* ============================================================================
-   KNOWLEDGE, ENCYCLOPEDIA, WEB RESEARCH & STORY ENGINE
-============================================================================ */
-
-const BUILTIN_KNOWLEDGE: Array<{
-  pattern: RegExp;
-  title: string;
-  summary: string;
-  details: string[];
-  examples: string;
-}> = [
-  {
-    pattern: /\b(?:comma+|punctuation comma)\b/i,
-    title: "Comma (,) — Punctuation & Grammar Guide",
-    summary:
-      "A **comma (`,`)** is a punctuation mark used to indicate a short pause between clauses, separate items in a list, or clarify sentence structure.",
-    details: [
-      "**Separating List Items:** Used between three or more items in a series.",
-      "**Joining Independent Clauses:** Placed before coordinating conjunctions (*and, but, or, so, yet*).",
-      "**Introductory Phrases:** Follows introductory words or clauses.",
-      "**Data & Computing (CSV):** Acts as a field delimiter in CSV files and function arguments.",
-    ],
-    examples:
-      "1. *Correct:* `After we deployed the update, the build succeeded.`\n2. *List:* `LUMO supports Lite, Pro, Pro Ultra, and Argon Ultra.`",
-  },
-  {
-    pattern: /\b(?:gamma|gama)\b/i,
-    title: "Gamma (Γ, γ) — Physics, Mathematics & Science",
-    summary:
-      "**Gamma (Γ, γ)** is the third letter of the Greek alphabet and represents key concepts across physics, mathematics, and digital imaging:",
-    details: [
-      "**Gamma Rays (Physics):** Highest-energy, shortest-wavelength electromagnetic radiation.",
-      "**Euler's Gamma Function Γ(z):** Extends factorials to real and complex numbers (`Γ(n) = (n - 1)!`).",
-      "**Lorentz Factor (Relativity):** Measures time dilation and length contraction near light speed.",
-      "**Display Gamma Correction:** Controls screen luminance nonlinearity.",
-    ],
-    examples: "- **Factorial via Gamma:** `Γ(5) = 4! = 24`.",
-  },
-  {
-    pattern: /\b(?:prime minister of india|pm of india|bharat ke pradhanmantri|india pm|narendra modi)\b/i,
-    title: "Prime Minister of India — Officeholder & Constitutional Role",
-    summary:
-      "The current **Prime Minister of India** is **Shri Narendra Modi** (serving since **26 May 2014**, sworn in for his third consecutive term on **9 June 2024**).",
-    details: [
-      "**Constitutional Position:** Under Articles 74 and 75 of the Constitution of India, the Prime Minister is the head of government and leader of the Union Council of Ministers.",
-      "**Lok Sabha Constituency:** Varanasi, Uttar Pradesh.",
-      "**Key Responsibilities:** Chairs the Union Cabinet and NITI Aayog, directs national economic and foreign policy.",
-    ],
-    examples:
-      "- **First Prime Minister of India:** Pandit Jawaharlal Nehru (1947–1964).\n- **Current (14th) Prime Minister:** Shri Narendra Modi (2014–present).",
-  },
-];
 
 export async function queryOpenEncyclopedia(
   rawQuery: string
@@ -744,61 +846,6 @@ export async function tryWebsiteResearch(prompt: string): Promise<string | null>
   }
 }
 
-export function formatKnowledgeByTier(
-  title: string,
-  summary: string,
-  details: string[],
-  examples: string,
-  modelSlug: string,
-  thinking: string,
-  sourceUrl?: string,
-  responseLength: ResponseLengthMode = "balanced"
-): string {
-  const cfg = ALLOWED_MODELS[modelSlug] || ALLOWED_MODELS["lumo-pro"];
-  if (responseLength === "short" || cfg.tier === 1) {
-    return (
-      "## " +
-      title +
-      "\n\n" +
-      summary +
-      "\n\n" +
-      details
-        .slice(0, 2)
-        .map((d) => "- " + d)
-        .join("\n") +
-      (sourceUrl ? "\n\n- **Source:** [Reference](" + sourceUrl + ")" : "")
-    );
-  }
-  const base = [
-    "## " + title,
-    summary,
-    details.length ? "### Key Points\n" + details.map((d) => "- " + d).join("\n") : "",
-    examples ? "### Examples\n" + examples : "",
-  ].filter(Boolean);
-
-  if (responseLength === "detailed" || cfg.tier >= 3) {
-    base.push(
-      "### Analytical Summary (" +
-        cfg.name +
-        " • " +
-        thinking.toUpperCase() +
-        ")\n- **Context Profile:** `" +
-        cfg.contextWindow +
-        "` / up to `" +
-        cfg.maxTokens +
-        "` output tokens.\n- **Takeaway:** Combining foundational definitions with verified practical examples ensures reliable application of **" +
-        title +
-        "**."
-    );
-  }
-  if (sourceUrl) base.push("- **Verified Reference:** [" + title + "](" + sourceUrl + ")");
-  return base.join("\n\n");
-}
-
-/* ============================================================================
-   MAIN LOCAL INTELLIGENCE ORCHESTRATOR
-============================================================================ */
-
 export async function generateSmartLumoResponse(
   prompt: string,
   slug: string,
@@ -813,6 +860,10 @@ export async function generateSmartLumoResponse(
   const low = raw.toLowerCase().replace(/[!.?]+$/g, "").trim();
   const cfg = ALLOWED_MODELS[slug] || ALLOWED_MODELS["lumo-pro"];
   const intent = classifyPromptIntent(raw, atts.length > 0, webSearch, history.length > 0);
+
+  if (intent === "image_generation") {
+    return generateSelfHostedImage(raw, cfg.name);
+  }
 
   if (intent === "attachment") {
     const blocks = atts.map((a, i) => {
@@ -847,7 +898,7 @@ export async function generateSmartLumoResponse(
         cfg.name +
         "** (" +
         think.toUpperCase() +
-        " mode) par active hoon. Aap mujhse coding, science, math, comparison, ya koi bhi sawal puchh sakte hain."
+        " mode) par active hoon. Aap mujhse coding, science, math, image generation, ya koi bhi sawal puchh sakte hain."
       );
     }
     return (
@@ -866,23 +917,11 @@ export async function generateSmartLumoResponse(
     return "**LUMO AI** (*LUMO CHAT — Intelligence Without Limits.*) was founded and created by **Prince Verma** under **ProjectX Hub** (https://projectxhub.in).";
   }
 
+  const unitAns = evaluateUnitConversion(raw);
+  if (unitAns) return unitAns;
+
   const mathAns = evaluateSafeArithmetic(raw);
   if (mathAns) return mathAns;
-
-  for (const item of BUILTIN_KNOWLEDGE) {
-    if (item.pattern.test(raw)) {
-      return formatKnowledgeByTier(
-        item.title,
-        item.summary,
-        item.details,
-        item.examples,
-        slug,
-        think,
-        undefined,
-        responseLength
-      );
-    }
-  }
 
   if (intent === "continuation") {
     const prevAsst = [...history].reverse().find((m) => m.role === "assistant")?.content || "";
@@ -903,42 +942,30 @@ export async function generateSmartLumoResponse(
     );
   }
 
-  if (intent === "story") {
-    return buildStoryChapters(raw, slug, think, 1, responseLength);
-  }
+  if (intent === "story") return buildStoryChapters(raw, slug, think, 1, responseLength);
 
   if (intent === "web_research") {
     const webRes = await tryWebsiteResearch(raw);
     if (webRes) return webRes;
   }
 
-  if (intent === "comparison") {
-    return buildComparisonTable(raw, cfg);
-  }
-
-  if (intent === "code") {
-    return buildCodeSolution(raw, cfg, think);
-  }
-
-  if (intent === "tutorial") {
-    return buildTutorialGuide(raw, cfg, responseLength);
-  }
+  if (intent === "comparison") return buildComparisonTable(raw, cfg);
+  if (intent === "code") return buildCodeSolution(raw, cfg, think);
+  if (intent === "tutorial") return buildTutorialGuide(raw, cfg, responseLength);
 
   const wiki = await queryOpenEncyclopedia(raw);
   if (wiki) {
     const sentences = wiki.extract.split(/(?<=[.!?])\s+/).filter(Boolean);
     const summary = sentences.slice(0, 2).join(" ");
-    const restDetails = sentences.slice(2, responseLength === "short" ? 3 : 8);
-    return formatKnowledgeByTier(
-      wiki.title,
+    const restDetails = sentences.slice(2, responseLength === "short" ? 3 : 7);
+    return [
+      "## " + wiki.title,
       summary,
-      restDetails,
-      "",
-      slug,
-      think,
-      wiki.url,
-      responseLength
-    );
+      restDetails.length ? "### Key Details\n" + restDetails.map((d) => "- " + d).join("\n") : "",
+      "- **Source:** [" + wiki.title + "](" + wiki.url + ")",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   }
 
   const projectNote = projectInstructions
@@ -949,6 +976,6 @@ export async function generateSmartLumoResponse(
     "## " + raw,
     "Here is a structured overview for **\"" + raw + "\"** (" + cfg.name + " • " + responseLength + " mode):",
     "- **Core Concept:** Focuses on the foundational definition, practical behavior, and real-world usage of **" + raw + "**.",
-    "- **Next Steps:** Ask for a comparison table, step-by-step tutorial, or code example to dive deeper." + projectNote,
+    "- **Next Steps:** Ask for a comparison table, step-by-step tutorial, code example, or connect `LUMO_INFERENCE_BASE_URL` for full self-hosted LLM reasoning." + projectNote,
   ].join("\n\n");
 }

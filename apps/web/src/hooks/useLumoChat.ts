@@ -80,6 +80,10 @@ const STORAGE_KEYS = {
   SAVED_RESPONSES: "lumo_saved_responses_v2",
 };
 
+function makeId(prefix: string): string {
+  return prefix + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
+}
+
 function safeReadStorage<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try {
@@ -141,7 +145,7 @@ export function useLumoChat({
 
   const abortRef = useRef<AbortController | null>(null);
 
-  // Hydrate workspace ONCE on mount — prevents re-renders from ever wiping active messages
+  // Hydrate workspace ONCE on mount — prevents re-renders from wiping active messages
   useEffect(() => {
     if (hasHydratedRef.current) return;
     hasHydratedRef.current = true;
@@ -258,7 +262,7 @@ export function useLumoChat({
       const text =
         content.trim() ||
         (attachments.length
-          ? `Analyze attached ${attachments.map((a) => a.name).join(", ")}`
+          ? "Analyze attached " + attachments.map((a) => a.name).join(", ")
           : "");
       if (!text && !attachments.length) return null;
 
@@ -270,7 +274,7 @@ export function useLumoChat({
 
       const hist = resolveActiveBranch();
       const parentForUser = overrideParentId !== undefined ? overrideParentId : activeLeafId;
-      const uId = `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const uId = makeId("user");
 
       const userNode: ChatMessageNode = {
         id: uId,
@@ -382,7 +386,7 @@ export function useLumoChat({
             return null;
           }
 
-          const aId = `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const aId = makeId("assistant");
           setMessageTree((p) => [
             ...p,
             {
@@ -405,7 +409,8 @@ export function useLumoChat({
         const d = await res.json().catch(() => ({}));
         if (!res.ok || !d?.content) {
           const statusLabel = d?.status ? String(d.status) : "MODEL_NOT_CONFIGURED";
-          const fallbackMsg = `[${statusLabel}] Model '${modelSlug}' is not configured or unavailable.`;
+          const fallbackMsg =
+            "[" + statusLabel + "] Model '" + modelSlug + "' is not configured or unavailable.";
           setError(d?.detail || fallbackMsg);
           setLastFailedRequest({
             content: text,
@@ -419,7 +424,141 @@ export function useLumoChat({
         }
 
         const reply = String(d.content);
-        const aId = `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`; setMessageTree((p) => [ ...p, { id: aId, conversation_id: activeConversationId, parent_message_id: uId, role: "assistant", content: reply, token_count: estimateTokens(reply), latency_ms: Date.now() - t0, created_at: new Date().toISOString(), model_id: modelSlug, thinking_level: thinkingLevel, metadata: d?.metadata \vert{}\vert{} undefined, }, ]); setActiveLeafId(aId); return reply; } catch (e) { if ((e as Error)?.name !== "AbortError") { setError("AI_SERVICE_UNAVAILABLE — Unable to reach LUMO inference endpoint."); setLastFailedRequest({ content: text, modelSlug, thinkingLevel, attachments, webSearch, responseLength, }); } return null; } finally { setIsStreaming(false); setStreamingContent(""); setProcessingStage(""); } }, [ activeConversationId, activeLeafId, activeProjectId, onTitleUpdated, projects, resolveActiveBranch, ] );  const regenerateLastResponse = useCallback( async ( modelSlug = "lumo-pro", thinkingLevel = "balanced", responseLength: ResponseLengthMode = "balanced" ) => { const branch = resolveActiveBranch(); const lastUser = [...branch].reverse().find((x) => x.role === "user"); if (!lastUser) return; await sendMessage( lastUser.content, modelSlug, thinkingLevel, lastUser.attachments \vert{}\vert{} [], false, responseLength, lastUser.parent_message_id ); }, [resolveActiveBranch, sendMessage] );  const continueGeneration = useCallback( async ( modelSlug = "lumo-pro", thinkingLevel = "balanced", responseLength: ResponseLengthMode = "balanced" ) => { await sendMessage( "Continue from where you left off without repeating previous content.", modelSlug, thinkingLevel, [], false, responseLength ); }, [sendMessage] );  const retryLastFailed = useCallback(async () => { if (!lastFailedRequest) return; await sendMessage( lastFailedRequest.content, lastFailedRequest.modelSlug, lastFailedRequest.thinkingLevel, lastFailedRequest.attachments, lastFailedRequest.webSearch, lastFailedRequest.responseLength ); }, [lastFailedRequest, sendMessage]);  const editAndBranch = useCallback( async ( targetUserMessageId: string, newText: string, modelSlug = "lumo-pro", thinkingLevel = "balanced", responseLength: ResponseLengthMode = "balanced" ) => { const target = messageTree.find((m) => m.id === targetUserMessageId); await sendMessage( newText, modelSlug, thinkingLevel, target?.attachments \vert{}\vert{} [], false, responseLength, target?.parent_message_id ?? null ); }, [messageTree, sendMessage] );  const submitFeedback = useCallback( (id: string, rating: "helpful" \vert{} "not_helpful"): boolean => { if (submittedFeedbackIds[id] === rating) return false; setSubmittedFeedbackIds((p) => ({ ...p, [id]: rating })); return true; }, [submittedFeedbackIds] );  const stopGeneration = useCallback(() => { abortRef.current?.abort(); if (streamingContent.trim()) { const aId = `assistant-partial-${Date.now()}`;
+        const aId = makeId("assistant");
+        setMessageTree((p) => [
+          ...p,
+          {
+            id: aId,
+            conversation_id: activeConversationId,
+            parent_message_id: uId,
+            role: "assistant",
+            content: reply,
+            token_count: estimateTokens(reply),
+            latency_ms: Date.now() - t0,
+            created_at: new Date().toISOString(),
+            model_id: modelSlug,
+            thinking_level: thinkingLevel,
+            metadata: d?.metadata || undefined,
+          },
+        ]);
+        setActiveLeafId(aId);
+        return reply;
+      } catch (e) {
+        if ((e as Error)?.name !== "AbortError") {
+          setError("AI_SERVICE_UNAVAILABLE — Unable to reach LUMO inference endpoint.");
+          setLastFailedRequest({
+            content: text,
+            modelSlug,
+            thinkingLevel,
+            attachments,
+            webSearch,
+            responseLength,
+          });
+        }
+        return null;
+      } finally {
+        setIsStreaming(false);
+        setStreamingContent("");
+        setProcessingStage("");
+      }
+    },
+    [
+      activeConversationId,
+      activeLeafId,
+      activeProjectId,
+      onTitleUpdated,
+      projects,
+      resolveActiveBranch,
+    ]
+  );
+
+  const regenerateLastResponse = useCallback(
+    async (
+      modelSlug = "lumo-pro",
+      thinkingLevel = "balanced",
+      responseLength: ResponseLengthMode = "balanced"
+    ) => {
+      const branch = resolveActiveBranch();
+      const lastUser = [...branch].reverse().find((x) => x.role === "user");
+      if (!lastUser) return;
+      await sendMessage(
+        lastUser.content,
+        modelSlug,
+        thinkingLevel,
+        lastUser.attachments || [],
+        false,
+        responseLength,
+        lastUser.parent_message_id
+      );
+    },
+    [resolveActiveBranch, sendMessage]
+  );
+
+  const continueGeneration = useCallback(
+    async (
+      modelSlug = "lumo-pro",
+      thinkingLevel = "balanced",
+      responseLength: ResponseLengthMode = "balanced"
+    ) => {
+      await sendMessage(
+        "Continue from where you left off without repeating previous content.",
+        modelSlug,
+        thinkingLevel,
+        [],
+        false,
+        responseLength
+      );
+    },
+    [sendMessage]
+  );
+
+  const retryLastFailed = useCallback(async () => {
+    if (!lastFailedRequest) return;
+    await sendMessage(
+      lastFailedRequest.content,
+      lastFailedRequest.modelSlug,
+      lastFailedRequest.thinkingLevel,
+      lastFailedRequest.attachments,
+      lastFailedRequest.webSearch,
+      lastFailedRequest.responseLength
+    );
+  }, [lastFailedRequest, sendMessage]);
+
+  const editAndBranch = useCallback(
+    async (
+      targetUserMessageId: string,
+      newText: string,
+      modelSlug = "lumo-pro",
+      thinkingLevel = "balanced",
+      responseLength: ResponseLengthMode = "balanced"
+    ) => {
+      const target = messageTree.find((m) => m.id === targetUserMessageId);
+      await sendMessage(
+        newText,
+        modelSlug,
+        thinkingLevel,
+        target?.attachments || [],
+        false,
+        responseLength,
+        target?.parent_message_id ?? null
+      );
+    },
+    [messageTree, sendMessage]
+  );
+
+  const submitFeedback = useCallback(
+    (id: string, rating: "helpful" | "not_helpful"): boolean => {
+      if (submittedFeedbackIds[id] === rating) return false;
+      setSubmittedFeedbackIds((p) => ({ ...p, [id]: rating }));
+      return true;
+    },
+    [submittedFeedbackIds]
+  );
+
+  const stopGeneration = useCallback(() => {
+    abortRef.current?.abort();
+    if (streamingContent.trim()) {
+      const aId = makeId("assistant-partial");
       setMessageTree((p) => [
         ...p,
         {
@@ -440,7 +579,7 @@ export function useLumoChat({
 
   const createNewConversation = useCallback(
     (projectId: string | null = activeProjectId) => {
-      const newId = `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const newId = makeId("conv");
       const entry: LumoConversationSummary = {
         id: newId,
         title: "New Chat",
@@ -507,7 +646,7 @@ export function useLumoChat({
     const clean = name.trim();
     if (!clean) return null;
     const proj: LumoProject = {
-      id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: makeId("proj"),
       name: clean,
       instructions: instructions.trim(),
       createdAt: new Date().toISOString(),
@@ -562,7 +701,31 @@ export function useLumoChat({
 
   const savePrompt = useCallback((title: string, content: string, projectId: string | null) => {
     const item: SavedPromptItem = {
-      id: `prompt-${Date.now()}`, title: title.trim() \vert{}\vert{} content.slice(0, 32), content, projectId, createdAt: new Date().toISOString(), }; setSavedPrompts((prev) => { const next = [item, ...prev]; safeWriteStorage(STORAGE_KEYS.SAVED_PROMPTS, next); return next; }); }, []);  const deleteSavedPrompt = useCallback((promptId: string) => { setSavedPrompts((prev) => { const next = prev.filter((p) => p.id !== promptId); safeWriteStorage(STORAGE_KEYS.SAVED_PROMPTS, next); return next; }); }, []);  const saveResponse = useCallback( (title: string, content: string, modelId: string, projectId: string \vert{} null) => { const item: SavedResponseItem = { id: `resp-${Date.now()}`,
+      id: makeId("prompt"),
+      title: title.trim() || content.slice(0, 32),
+      content,
+      projectId,
+      createdAt: new Date().toISOString(),
+    };
+    setSavedPrompts((prev) => {
+      const next = [item, ...prev];
+      safeWriteStorage(STORAGE_KEYS.SAVED_PROMPTS, next);
+      return next;
+    });
+  }, []);
+
+  const deleteSavedPrompt = useCallback((promptId: string) => {
+    setSavedPrompts((prev) => {
+      const next = prev.filter((p) => p.id !== promptId);
+      safeWriteStorage(STORAGE_KEYS.SAVED_PROMPTS, next);
+      return next;
+    });
+  }, []);
+
+  const saveResponse = useCallback(
+    (title: string, content: string, modelId: string, projectId: string | null) => {
+      const item: SavedResponseItem = {
+        id: makeId("resp"),
         title: title.trim() || content.slice(0, 40),
         content,
         modelId,

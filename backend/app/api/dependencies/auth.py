@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
-import hmac
 import os
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, status
@@ -12,109 +11,108 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security.jwt import decode_and_verify_token
 from app.db.session import get_db_session
-from app.models.core import DEFAULT_TENANT_UUID, Session as DbSession, User
+from app.models.core import AccountStatus, DEFAULT_TENANT_UUID, User, UserSession
+from app.security.csrf import verify_csrf_token
 
 bearer_scheme = HTTPBearer(auto_error=False)
-SAFE_HTTP_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
+SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
 SESSION_COOKIE_NAME = os.getenv("SESSION_COOKIE_NAME", "lumo_session")
-CSRF_SECRET_KEY = os.getenv("CSRF_SECRET_KEY", "lumo_default_csrf_secret_key_change_in_prod_32chars")
 
 
-def _verify_csrf_token(provided_token: Optional[str], session_csrf_secret: str) -> bool:
-    if not provided_token or "." not in provided_token:
-        return False
-    msg = session_csrf_secret.encode("utf-8")
-    key = CSRF_SECRET_KEY.encode("utf-8")
-    signature = hmac.new(key, msg, hashlib.sha256).hexdigest()
-    expected = f"{session_csrf_secret}.{signature}"
-    return hmac.compare_digest(provided_token, expected)
-
-
-async def get_current_user(
+async def get_current_user_and_session(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     session: AsyncSession = Depends(get_db_session),
-) -> User:
+) -> Tuple[User, Optional[UserSession]]:
     """
-    Unified authentication dependency supporting:
-    1. HTTP-only session cookie (`lumo_session`) with HMAC-SHA256 CSRF protection on state-mutating methods.
-    2. Authorization: Bearer <jwt> access tokens.
+    Unified fail-closed authentication dependency:
+    1. Authorization: Bearer <jwt> (stateless, CSRF-exempt).
+    2. HttpOnly session cookie (`lumo_session`): requires valid X-CSRF-Token header
+       on all state-mutating HTTP methods (POST/PUT/PATCH/DELETE).
     """
+    # 1. Bearer JWT path
     if credentials is not None and credentials.scheme.lower() == "bearer":
         try:
-            from app.core.security.jwt import decode_and_verify_token
-
             payload = decode_and_verify_token(credentials.credentials, expected_type="access")
             user_id = UUID(payload["sub"])
             tenant_id = UUID(payload.get("tid", str(DEFAULT_TENANT_UUID)))
-            stmt = select(User).where(User.id == user_id)
-            res = await session.execute(stmt)
-            user = res.scalar_one_or_none()
-            if user is not None:
-                if not getattr(user, "is_active", True):
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Inactive user account")
-                if not getattr(user, "tenant_id", None):
-                    user.tenant_id = tenant_id
-                return user
-        except HTTPException:
-            raise
-        except Exception as exc:
+        except Exception:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Invalid Bearer token: {exc}",
+                detail="Authentication failed.",
                 headers={"WWW-Authenticate": "Bearer"},
-            ) from exc
+            )
 
+        user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication failed.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if not user.is_active or user.status in (AccountStatus.SUSPENDED, AccountStatus.DELETED):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is inactive or suspended.",
+            )
+        if not user.tenant_id:
+            user.tenant_id = tenant_id
+        return user, None
+
+    # 2. HttpOnly session cookie path (fail-closed CSRF on unsafe methods)
     raw_cookie = request.cookies.get(SESSION_COOKIE_NAME)
     if raw_cookie:
         token_hash = hashlib.sha256(raw_cookie.encode("utf-8")).hexdigest()
         now = datetime.now(timezone.utc)
 
-        try:
-            from app.models.user import UserSession as Phase2UserSession
-
-            stmt_p2 = select(Phase2UserSession).where(
-                Phase2UserSession.token_hash == token_hash,
-                Phase2UserSession.revoked_at.is_(None),
-                Phase2UserSession.expires_at > now,
-            )
-            p2_sess = (await session.execute(stmt_p2)).scalar_one_or_none()
-            if p2_sess is not None:
-                if request.method.upper() not in SAFE_HTTP_METHODS:
-                    csrf_header = request.headers.get("X-CSRF-Token")
-                    if csrf_header and not _verify_csrf_token(csrf_header, p2_sess.csrf_secret):
-                        raise HTTPException(
-                            status_code=status.HTTP_403_FORBIDDEN,
-                            detail="CSRF token validation failed.",
-                        )
-                stmt_u = select(User).where(User.id == p2_sess.user_id)
-                user = (await session.execute(stmt_u)).scalar_one_or_none()
-                if user is not None:
-                    if not getattr(user, "tenant_id", None):
-                        user.tenant_id = DEFAULT_TENANT_UUID
-                    return user
-        except HTTPException:
-            raise
-        except Exception:
-            pass
-
-        stmt_p3 = select(DbSession).where(
-            DbSession.refresh_token_hash == token_hash,
-            DbSession.revoked_at.is_(None),
-            DbSession.expires_at > now,
+        stmt = select(UserSession).where(
+            UserSession.token_hash == token_hash,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > now,
         )
-        p3_sess = (await session.execute(stmt_p3)).scalar_one_or_none()
-        if p3_sess is not None:
-            stmt_u = select(User).where(User.id == p3_sess.user_id)
-            user = (await session.execute(stmt_u)).scalar_one_or_none()
-            if user is not None:
-                return user
+        user_sess = (await session.execute(stmt)).scalar_one_or_none()
+        if user_sess is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session is invalid or expired.",
+            )
+
+        # P0-2 FIX: Mandatory CSRF check on unsafe methods — missing header fails closed
+        if request.method.upper() not in SAFE_HTTP_METHODS:
+            csrf_header = request.headers.get("X-CSRF-Token")
+            if not csrf_header or not verify_csrf_token(csrf_header, user_sess.csrf_secret):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="CSRF token missing or invalid.",
+                )
+
+        user = (
+            await session.execute(select(User).where(User.id == user_sess.user_id))
+        ).scalar_one_or_none()
+        if user is None or not user.is_active or user.status in (
+            AccountStatus.SUSPENDED,
+            AccountStatus.DELETED,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is inactive or suspended.",
+            )
+
+        user_sess.last_active_at = now
+        return user, user_sess
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Authentication required. Provide a valid session cookie or Bearer token.",
+        detail="Authentication required.",
     )
+
+
+async def get_current_user(
+    pair: Tuple[User, Optional[UserSession]] = Depends(get_current_user_and_session),
+) -> User:
+    return pair[0]
 
 
 def require_roles(*allowed_roles: str) -> Callable:
@@ -127,7 +125,7 @@ def require_roles(*allowed_roles: str) -> Callable:
         if role_str not in normalized_allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Insufficient permissions. Required one of: {sorted(normalized_allowed)}",
+                detail="Insufficient permissions.",
             )
         return current_user
 

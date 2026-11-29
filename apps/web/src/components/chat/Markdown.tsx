@@ -42,14 +42,12 @@ const MarkdownBlock: React.FC<{
           const isBlock = Boolean(match) || rawCode.includes("\n");
 
           if (isBlock) {
-            return (
-              <CodeBlock
-                language={match ? match[1] : "text"}
-                code={rawCode}
-                isStreaming={isStreaming}
-                onToast={onToast}
-              />
-            );
+            return React.createElement(CodeBlock, {
+              language: match ? match[1] : "text",
+              code: rawCode,
+              isStreaming,
+              onToast,
+            });
           }
 
           return (
@@ -185,12 +183,14 @@ export const Markdown: React.FC<MarkdownProps> = ({ content, isStreaming = false
 
   return (
     <div style={{ fontSize: 15.5, lineHeight: 1.68, wordBreak: "break-word" }}>
-      {blocks.map((blk, idx) => {
-        const isLastStreaming = isStreaming && idx === blocks.length - 1;
-        return (
-          <MarkdownBlock block="{blk}" isStreaming="{isLastStreaming}" key="{idx}" onToast="{onToast}"/>
-        );
-      })}
+      {blocks.map((blk, idx) =>
+        React.createElement(MarkdownBlock, {
+          key: idx,
+          block: blk,
+          isStreaming: isStreaming && idx === blocks.length - 1,
+          onToast,
+        })
+      )}
     </div>
   );
 };

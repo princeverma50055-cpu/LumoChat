@@ -69,7 +69,8 @@ const MarkdownBlock: React.FC<{
         },
         a({ href, children }) {
           const safeHref =
-            href && (href.startsWith("https://") || href.startsWith("http://") || href.startsWith("/"))
+            typeof href === "string" &&
+            (href.startsWith("https://") || href.startsWith("http://") || href.startsWith("/"))
               ? href
               : "#";
           return (
@@ -84,7 +85,7 @@ const MarkdownBlock: React.FC<{
           );
         },
         img({ src, alt }) {
-          if (!src || !SAFE_IMAGE_RE.test(src)) {
+          if (typeof src !== "string" || !SAFE_IMAGE_RE.test(src)) {
             return <span style={{ color: "#94a3b8", fontSize: 12 }}>[Blocked image source]</span>;
           }
           return (
@@ -154,10 +155,6 @@ const MarkdownBlock: React.FC<{
 
 MarkdownBlock.displayName = "MarkdownBlock";
 
-/**
- * Splits Markdown into top-level blocks outside fenced code blocks so completed
- * paragraphs stay memoized during live token streaming.
- */
 function splitStableBlocks(markdown: string): string[] {
   const blocks: string[] = [];
   const lines = markdown.split("\n");
@@ -189,7 +186,7 @@ export const Markdown: React.FC<MarkdownProps> = ({ content, isStreaming = false
   return (
     <div style={{ fontSize: 15.5, lineHeight: 1.68, wordBreak: "break-word" }}>
       {blocks.map((blk, idx) => (
-        <MarkdownBlock key={idx} block={blk} isStreaming={isStreaming && idx === blocks.length - 1} onToast={onToast} />
+        <MarkdownBlock && - 1} block="{blk}" blocks.length idx="==" isStreaming="{isStreaming" key="{idx}" onToast="{onToast}"/>
       ))}
     </div>
   );

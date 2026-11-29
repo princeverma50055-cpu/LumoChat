@@ -1,43 +1,112 @@
 """
-LUMO Cognitive Brain & Personalization Pipeline (Stage 6)
-Connects all 13 modules in `services/ai-core/brain/` and all 9 modules in `services/personalization/`.
-Requirements enforced:
-- Context-aware response planning, logical consistency checks, answer verification,
-  confidence estimation, uncertainty detection, and error correction.
-- Never pretends to have human consciousness or guaranteed perfection.
-- Never exposes hidden chain-of-thought; outputs concise verifiable conclusions and metadata.
+LUMO Cognitive & Verification Pipeline (Phase 3 — Honest Verification)
+- Removes fake confidence scores (0.82) and stub `_invoke()` calls.
+- Provides streaming-safe `<think>` tag stripping.
+- Performs real citation-overlap verification when sources are provided;
+  reports honest unverified status otherwise.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
-from backend.app.core.contracts import BrainReasoningOutput
-from backend.app.core.service_loader import service_registry
+
+from app.core.contracts import BrainReasoningOutput
+
+THINKING_MODE_DIRECTIVES: Dict[str, Dict[str, Any]] = {
+    "fast": {
+        "max_tokens_multiplier": 0.4,
+        "instruction": "Answer directly and concisely in a single pass.",
+    },
+    "balanced": {
+        "max_tokens_multiplier": 0.75,
+        "instruction": "Structure the answer clearly with practical examples where helpful.",
+    },
+    "standard": {
+        "max_tokens_multiplier": 0.75,
+        "instruction": "Plan the key points briefly, then deliver a clear structured answer.",
+    },
+    "deep": {
+        "max_tokens_multiplier": 1.0,
+        "instruction": "Analyze trade-offs, edge cases, and failure modes thoroughly before concluding.",
+    },
+    "high": {
+        "max_tokens_multiplier": 1.0,
+        "instruction": "Apply maximum engineering and analytical rigor; verify every assumption.",
+    },
+}
+
+
+class ThinkTagStreamFilter:
+    """
+    Incremental streaming filter that strips `<think>...</think>` blocks token-by-token,
+    including partial tags split across chunks and unclosed `<think>` blocks.
+    """
+
+    OPEN_TAG = "<think>"
+    CLOSE_TAG = "</think>"
+
+    def __init__(self) -> None:
+        self._inside_think = False
+        self._buffer = ""
+
+    def feed(self, chunk: str) -> str:
+        if not chunk:
+            return ""
+        self._buffer += chunk
+        out: List[str] = []
+
+        while self._buffer:
+            lower_buf = self._buffer.lower()
+            if not self._inside_think:
+                idx = lower_buf.find(self.OPEN_TAG)
+                if idx != -1:
+                    if idx > 0:
+                        out.append(self._buffer[:idx])
+                    self._buffer = self._buffer[idx + len(self.OPEN_TAG) :]
+                    self._inside_think = True
+                    continue
+
+                # Keep trailing partial prefix of `<think>` in buffer
+                keep = self._partial_suffix_len(lower_buf, self.OPEN_TAG)
+                if keep > 0:
+                    out.append(self._buffer[:-keep])
+                    self._buffer = self._buffer[-keep:]
+                else:
+                    out.append(self._buffer)
+                    self._buffer = ""
+                break
+            else:
+                idx = lower_buf.find(self.CLOSE_TAG)
+                if idx != -1:
+                    self._buffer = self._buffer[idx + len(self.CLOSE_TAG) :]
+                    self._inside_think = False
+                    continue
+
+                keep = self._partial_suffix_len(lower_buf, self.CLOSE_TAG)
+                self._buffer = self._buffer[-keep:] if keep > 0 else ""
+                break
+
+        return "".join(out)
+
+    def flush(self) -> str:
+        if self._inside_think:
+            self._buffer = ""
+            return ""
+        remaining = self._buffer
+        self._buffer = ""
+        return remaining
+
+    @staticmethod
+    def _partial_suffix_len(text: str, tag: str) -> int:
+        max_len = min(len(text), len(tag) - 1)
+        for length in range(max_len, 0, -1):
+            if text.endswith(tag[:length]):
+                return length
+        return 0
 
 
 class CognitiveBrainPipeline:
-    """Orchestrates the 13 AI Brain modules and 9 Personalization modules around self-hosted inference."""
-
-    def __init__(self) -> None:
-        self.brain_engine = service_registry.get_instance("brain", "brain_engine")
-        self.cognitive_arch = service_registry.get_instance("brain", "cognitive_architecture")
-        self.reasoning_engine = service_registry.get_instance("brain", "reasoning_engine")
-        self.deep_reasoning = service_registry.get_instance("brain", "deep_reasoning")
-        self.logical_reasoner = service_registry.get_instance("brain", "logical_reasoner")
-        self.contextual_reasoner = service_registry.get_instance("brain", "contextual_reasoner")
-        self.decision_engine = service_registry.get_instance("brain", "decision_engine")
-        self.planning_engine = service_registry.get_instance("brain", "planning_engine")
-        self.problem_solver = service_registry.get_instance("brain", "problem_solver")
-        self.self_reflection = service_registry.get_instance("brain", "self_reflection")
-        self.answer_verifier = service_registry.get_instance("brain", "answer_verifier")
-        self.confidence_estimator = service_registry.get_instance("brain", "confidence_estimator")
-        self.uncertainty_detector = service_registry.get_instance("brain", "uncertainty_detector")
-
-        # Personalization modules
-        self.personalization_engine = service_registry.get_instance("personalization", "personalization_engine")
-        self.personalization_privacy = service_registry.get_instance("personalization", "personalization_privacy")
-        self.adaptive_tone = service_registry.get_instance("personalization", "adaptive_tone")
-        self.language_adaptation = service_registry.get_instance("personalization", "language_adaptation")
-        self.response_personalizer = service_registry.get_instance("personalization", "response_personalizer")
+    """Honest pre-inference planning and post-inference verification."""
 
     def pre_inference_plan(
         self,
@@ -45,39 +114,23 @@ class CognitiveBrainPipeline:
         prompt: str,
         context_messages: List[Dict[str, str]],
         allowed_tools: Optional[List[str]] = None,
-        personalization_enabled: bool = True,
+        thinking_level: str = "balanced",
     ) -> Dict[str, Any]:
-        """
-        Builds a structured task plan, evaluates context & tool permissions, and prepares
-        privacy-safe personalization directives without exposing raw chain-of-thought.
-        """
-        plan = self._invoke(self.planning_engine, prompt)
-        context_eval = self._invoke(self.contextual_reasoner, prompt)
-        decision = self._invoke(self.decision_engine, prompt)
-
+        mode = THINKING_MODE_DIRECTIVES.get(
+            thinking_level.lower(), THINKING_MODE_DIRECTIVES["balanced"]
+        )
         explicit_tools = allowed_tools or []
-        recommended_tools = [t for t in explicit_tools if t in prompt.lower()]
-
-        tone_profile = "neutral"
-        if personalization_enabled:
-            privacy_check = self._invoke(self.personalization_privacy, {"user_id": user_id, "consent": True})
-            if privacy_check:
-                tone_res = self._invoke(self.adaptive_tone, prompt)
-                if isinstance(tone_res, dict):
-                    tone_profile = str(tone_res.get("tone", "professional"))
-
-        plan_steps = []
-        if isinstance(plan, dict) and "steps" in plan:
-            plan_steps = [str(s) for s in plan["steps"]]
-        else:
-            plan_steps = ["analyze_intent", "retrieve_verified_context", "synthesize_grounded_response", "verify_consistency"]
+        lower_prompt = prompt.lower()
+        recommended_tools = [t for t in explicit_tools if t.lower() in lower_prompt]
 
         return {
-            "plan_steps": plan_steps,
-            "context_summary": context_eval if isinstance(context_eval, dict) else {"status": "evaluated"},
-            "decision": decision if isinstance(decision, dict) else {"route": "standard"},
+            "user_id": user_id,
+            "thinking_level": thinking_level.lower(),
+            "directive": mode["instruction"],
+            "max_tokens_multiplier": mode["max_tokens_multiplier"],
+            "history_turns": len(context_messages),
             "recommended_tools": recommended_tools,
-            "tone_profile": tone_profile,
+            "plan_steps": ["prepare_context", "generate_response", "strip_hidden_reasoning"],
         }
 
     def post_inference_verify(
@@ -89,70 +142,65 @@ class CognitiveBrainPipeline:
         recommended_tools: Optional[List[str]] = None,
     ) -> BrainReasoningOutput:
         """
-        Verifies logical consistency, estimates confidence, detects uncertainty, and strips
-        any internal `<think>` tags so hidden chain-of-thought is never exposed.
+        Real verification only:
+        - If citations are provided, checks whether the answer actually references
+          retrieved source terms/indices.
+        - If no citations/checks ran, reports verified=False and confidence_score=0.0
+          honestly (never fabricates 0.82 or 'Verified response').
         """
         clean_answer = self.strip_hidden_chain_of_thought(generated_answer)
-
-        logic_res = self._invoke(self.logical_reasoner, clean_answer)
-        verify_res = self._invoke(self.answer_verifier, clean_answer)
-        reflect_res = self._invoke(self.self_reflection, clean_answer)
-        conf_res = self._invoke(self.confidence_estimator, clean_answer)
-        uncert_res = self._invoke(self.uncertainty_detector, clean_answer)
-
-        confidence = 0.82
-        if isinstance(conf_res, dict) and "confidence" in conf_res:
-            try:
-                confidence = float(conf_res["confidence"])
-            except (TypeError, ValueError):
-                confidence = 0.82
-        if citations:
-            confidence = min(0.98, confidence + 0.08)
-
         uncertainty_flags: List[str] = []
-        if isinstance(uncert_res, dict) and uncert_res.get("uncertain"):
-            uncertainty_flags.append("epistemic_uncertainty_detected")
-        if any(phrase in clean_answer.lower() for phrase in ("not sure", "cannot verify", "unconfirmed")):
-            uncertainty_flags.append("hedged_claim_requires_citation")
 
-        logical_ok = True
-        if isinstance(logic_res, dict) and logic_res.get("consistent") is False:
-            logical_ok = False
+        if any(
+            phrase in clean_answer.lower()
+            for phrase in ("not sure", "cannot verify", "unconfirmed", "might be")
+        ):
+            uncertainty_flags.append("hedged_claim_detected")
 
-        verified_ok = True
-        if isinstance(verify_res, dict) and verify_res.get("verified") is False:
-            verified_ok = False
+        if not citations:
+            return BrainReasoningOutput(
+                plan_steps=plan_steps or ["generate_response"],
+                logical_consistency_passed=bool(clean_answer.strip()),
+                verified=False,
+                confidence_score=0.0,
+                uncertainty_flags=uncertainty_flags + ["no_external_verification_ran"],
+                concise_explanation="Unverified model output (no external source verification ran).",
+                recommended_tools=recommended_tools or [],
+            )
+
+        # Citation-grounded overlap check
+        source_tokens = set()
+        for c in citations:
+            text_blob = f"{c.get('title', '')} {c.get('snippet', '')} {c.get('quote_span', '')}"
+            source_tokens.update(w for w in re.findall(r"[a-zA-Z0-9]{4,}", text_blob.lower()))
+
+        answer_tokens = set(re.findall(r"[a-zA-Z0-9]{4,}", clean_answer.lower()))
+        overlap = len(answer_tokens & source_tokens)
+        coverage = round(min(1.0, overlap / max(1, min(len(answer_tokens), 40))), 3)
+        verified = coverage >= 0.2 and bool(clean_answer.strip())
+        if not verified:
+            uncertainty_flags.append("low_citation_overlap")
 
         return BrainReasoningOutput(
-            plan_steps=plan_steps or ["analyze_intent", "verify_consistency"],
-            logical_consistency_passed=logical_ok,
-            verified=verified_ok and logical_ok,
-            confidence_score=round(max(0.0, min(1.0, confidence)), 3),
+            plan_steps=plan_steps or ["retrieve_sources", "generate_response", "citation_check"],
+            logical_consistency_passed=bool(clean_answer.strip()),
+            verified=verified,
+            confidence_score=coverage,
             uncertainty_flags=uncertainty_flags,
-            concise_explanation=f"Verified response ({len(citations or [])} source citations attached).",
+            concise_explanation=(
+                f"Citation overlap check against {len(citations)} source(s): coverage={coverage}."
+            ),
             recommended_tools=recommended_tools or [],
         )
 
     @staticmethod
     def strip_hidden_chain_of_thought(text: str) -> str:
-        """Removes internal `<think>...</think>` blocks so raw chain-of-thought is never exposed."""
-        import re
+        """Removes both closed `<think>...</think>` and trailing unclosed `<think>...` blocks."""
+        if not text:
+            return ""
         cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)
+        cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
         return cleaned.strip()
-
-    @staticmethod
-    def _invoke(instance: Any, payload: Any) -> Any:
-        for method_name in ("process", "execute", "run", "evaluate", "analyze", "verify", "estimate", "detect", "plan"):
-            fn = getattr(instance, method_name, None)
-            if callable(fn):
-                try:
-                    return fn(payload)
-                except TypeError:
-                    try:
-                        return fn(str(payload))
-                    except Exception:
-                        continue
-        return {"status": "ok"}
 
 
 cognitive_pipeline = CognitiveBrainPipeline()

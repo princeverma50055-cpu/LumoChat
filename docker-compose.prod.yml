@@ -9,7 +9,6 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-lumo_prod}
     volumes:
       - lumo_pgdata:/var/lib/postgresql/data
-      - ./backend/sql/master_schema.sql:/docker-entrypoint-initdb.d/01_master_schema.sql:ro
     networks:
       - lumo_internal
     healthcheck:
@@ -19,7 +18,7 @@ services:
       retries: 5
 
   redis:
-    image: redis:7.2-alpine
+    image: redis:7.2.6-alpine
     container_name: lumo_redis_prod
     restart: always
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
@@ -34,12 +33,12 @@ services:
       retries: 5
 
   vllm:
-    image: vllm/vllm-openai:latest
+    image: vllm/vllm-openai:v0.6.4.post1
     container_name: lumo_vllm_engine
     restart: unless-stopped
     command: >
       --model ${LUMO_VLLM_MODEL_PATH:-Qwen/Qwen2.5-7B-Instruct}
-      --served-model-name lumo-7b-instruct
+      --served-model-name ${LUMO_DEFAULT_MODEL_ID:-lumo-pro}
       --host 0.0.0.0
       --port 8001
       --max-model-len 32768
@@ -61,6 +60,24 @@ services:
       timeout: 10s
       retries: 5
 
+  embeddings:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.5
+    container_name: lumo_embeddings_prod
+    restart: unless-stopped
+    command: ["--model-id", "BAAI/bge-m3", "--port", "8002"]
+    volumes:
+      - lumo_model_cache:/data
+    networks:
+      - lumo_internal
+
+  searxng:
+    image: searxng/searxng:2024.11.24-39e2313b8
+    container_name: lumo_searxng_prod
+    restart: unless-stopped
+    networks:
+      - lumo_internal
+      - lumo_egress
+
   backend:
     build:
       context: ./backend
@@ -73,30 +90,38 @@ services:
       redis:
         condition: service_healthy
     environment:
+      ENVIRONMENT: production
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-lumo_admin}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-lumo_prod}
       REDIS_URL: redis://redis:6379/0
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required}
       CSRF_SECRET_KEY: ${CSRF_SECRET_KEY:?CSRF_SECRET_KEY is required}
-      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
-      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
-      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET}
-      LUMO_EMBEDDING_URL: http://vllm:8001/v1
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://projectxhub.in}
+      LUMO_INFERENCE_BACKEND: vllm
+      LUMO_INFERENCE_BASE_URL: http://vllm:8001/v1
+      LUMO_INFERENCE_ALLOWED_HOSTS: vllm,embeddings,searxng,localhost,127.0.0.1
+      LUMO_EMBEDDING_URL: http://embeddings:8002
+      LUMO_SEARXNG_URL: http://searxng:8080
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      CODE_SANDBOX_ENABLED: "false"
     networks:
       - lumo_internal
+      - lumo_egress
     expose:
       - "8000"
 
-  frontend:
+  web:
     build:
-      context: ./frontend
-      dockerfile: Dockerfile.prod
-    container_name: lumo_frontend_prod
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: lumo_web_prod
     restart: always
     depends_on:
       - backend
     environment:
       NODE_ENV: production
-      NEXT_PUBLIC_APP_URL: https://projectxhub.in
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://projectxhub.in}
       INTERNAL_API_URL: http://backend:8000
     networks:
       - lumo_internal
@@ -104,12 +129,12 @@ services:
       - "3000"
 
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx:1.27.3-alpine
     container_name: lumo_nginx_proxy
     restart: always
     depends_on:
       - backend
-      - frontend
+      - web
     ports:
       - "80:80"
       - "443:443"
@@ -123,7 +148,9 @@ services:
 networks:
   lumo_internal:
     driver: bridge
-    internal: false
+    internal: true
+  lumo_egress:
+    driver: bridge
   lumo_public:
     driver: bridge
 

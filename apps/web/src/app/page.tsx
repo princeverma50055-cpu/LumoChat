@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { LUMO_BRAND, LUMO_MODULES, LUMO_OFFICIAL_MODELS } from "@lumo/types";
 import { useAuth } from "@/context/AuthContext";
 import { useSystemHealth } from "@/hooks/useSystemHealth";
+import { DeepResearchPanel } from "@/components/chat/DeepResearchPanel";
 
 const PROMPTS = [
   "25% of 480 + (256 * 16) kitna hota hai?",
@@ -20,7 +21,10 @@ export default function LandingPage() {
   const [selectedModel, setSelectedModel] = useState("lumo-pro");
   const [thinkingMode, setThinkingMode] = useState("fast");
   const [searchQuery, setSearchQuery] = useState("");
-  const [recentChats, setRecentChats] = useState([{ id: "conv-1", title: "LUMO Architecture & Self-Hosted Setup", updatedAt: "Recent" }]);
+  const [showDeepResearch, setShowDeepResearch] = useState(false);
+  const [recentChats, setRecentChats] = useState([
+    { id: "conv-1", title: "LUMO Architecture & Self-Hosted Setup", updatedAt: "Recent" },
+  ]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -55,37 +59,84 @@ export default function LandingPage() {
     router.push("/chat");
   };
 
-  const mods = LUMO_MODULES.filter((m) => (m.name + " " + m.description).toLowerCase().includes(searchQuery.toLowerCase()));
+  const mods = LUMO_MODULES.filter((m) =>
+    (m.name + " " + m.description).toLowerCase().includes(searchQuery.toLowerCase())
+  );
 
   return (
     <div className="lumo-bg-obsidian p-3">
       <div className="mx-auto max-w-5xl space-y-3">
         <header className="lumo-card-charcoal flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-base font-semibold text-white">✦ {LUMO_BRAND.productName} — {LUMO_BRAND.tagline}</h1>
-            <div className="text-xs text-zinc-300">{LUMO_BRAND.parentOrganization} • {LUMO_BRAND.founderAndOwner}</div>
+            <h1 className="text-base font-semibold text-white">
+              ✦ {LUMO_BRAND.productName} — {LUMO_BRAND.tagline}
+            </h1>
+            <div className="text-xs text-zinc-300">
+              {LUMO_BRAND.parentOrganization} • {LUMO_BRAND.founderAndOwner}
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Link href="/chat" className="lumo-btn-orange">＋ New Chat</Link>
-            <Link href="/profile" className="lumo-pill-dark">{user ? user.profile.display_name : "Profile"}</Link>
-            <Link href="/settings" className="lumo-pill-dark">⚙️ Settings</Link>
-            <Link href="/terms" className="lumo-pill-dark">❓ Help</Link>
+            <Link href="/chat" className="lumo-btn-orange">
+              ＋ New Chat
+            </Link>
+            <button
+              type="button"
+              onClick={() => setShowDeepResearch((prev) => !prev)}
+              className={showDeepResearch ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🔬 Deep Research
+            </button>
+            <Link href="/profile" className="lumo-pill-dark">
+              {user ? user.profile.display_name : "Profile"}
+            </Link>
+            <Link href="/settings" className="lumo-pill-dark">
+              ⚙️ Settings
+            </Link>
+            <Link href="/terms" className="lumo-pill-dark">
+              ❓ Help
+            </Link>
           </div>
         </header>
 
-        <div data-testid="lumo-honest-status-banner" className="lumo-card-charcoal flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span><strong>Runtime Status:</strong> {statusLabel} — {isOnline ? "Self-hosted inference connected" : "Self-hosted llama.cpp / vLLM server not configured"}</span>
-          <span className="lumo-pill-dark">Active: {active.displayName} • Thinking: {thinkingMode.toUpperCase()}</span>
+        {showDeepResearch
+          ? React.createElement(DeepResearchPanel, {
+              modelSlug: selectedModel,
+              onClose: () => setShowDeepResearch(false),
+            })
+          : null}
+
+        <div
+          data-testid="lumo-honest-status-banner"
+          className="lumo-card-charcoal flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <span>
+            <strong>Runtime Status:</strong> {statusLabel} —{" "}
+            {isOnline
+              ? "Self-hosted inference connected"
+              : "Self-hosted llama.cpp / vLLM server not configured"}
+          </span>
+          <span className="lumo-pill-dark">
+            Active: {active.displayName} • Thinking: {thinkingMode.toUpperCase()}
+          </span>
         </div>
 
         <section className="lumo-card-charcoal space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-white">FOUR OFFICIAL LUMO MODEL PROFILES</span>
+            <span className="text-xs font-semibold text-white">
+              FOUR OFFICIAL LUMO MODEL PROFILES
+            </span>
             <div className="flex gap-2">
               {(["fast", "standard", "high"] as const).map((m) => {
                 const ok = (active.allowedThinkingModes as readonly string[]).includes(m);
                 return (
-                  <button key={m} type="button" disabled={!ok} onClick={() => setThinkingMode(m)} className={thinkingMode === m ? "lumo-btn-orange" : "lumo-pill-dark"} style={{ opacity: ok ? 1 : 0.4 }}>
+                  <button
+                    key={m}
+                    type="button"
+                    disabled={!ok}
+                    onClick={() => setThinkingMode(m)}
+                    className={thinkingMode === m ? "lumo-btn-orange" : "lumo-pill-dark"}
+                    style={{ opacity: ok ? 1 : 0.4 }}
+                  >
                     {m.toUpperCase()}
                   </button>
                 );
@@ -94,12 +145,20 @@ export default function LandingPage() {
           </div>
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
             {LUMO_OFFICIAL_MODELS.map((m) => (
-              <button key={m.id} type="button" onClick={() => selectModel(m.id, m.allowedThinkingModes)} className={selectedModel === m.id ? "lumo-card-active" : "lumo-card-item"} style={{ textAlign: "left" }}>
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => selectModel(m.id, m.allowedThinkingModes)}
+                className={selectedModel === m.id ? "lumo-card-active" : "lumo-card-item"}
+                style={{ textAlign: "left" }}
+              >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-semibold">{m.displayName}</span>
                   <span className="lumo-pill-dark">{statusLabel}</span>
                 </div>
-                <div className="text-xs text-zinc-200">{m.maxOutputTokens} Max Tokens • ~{m.targetLines} Lines ({m.checkpointMapping})</div>
+                <div className="text-xs text-zinc-200">
+                  {m.maxOutputTokens} Max Tokens • ~{m.targetLines} Lines ({m.checkpointMapping})
+                </div>
               </button>
             ))}
           </div>
@@ -109,15 +168,34 @@ export default function LandingPage() {
           <section className="lumo-card-charcoal space-y-2">
             <div className="text-xs font-semibold text-white">SUGGESTED PROMPTS</div>
             {PROMPTS.map((sp) => (
-              <button key={sp} type="button" onClick={() => launchPrompt(sp)} className="lumo-card-item w-full text-xs" style={{ textAlign: "left" }}>{sp}</button>
+              <button
+                key={sp}
+                type="button"
+                onClick={() => launchPrompt(sp)}
+                className="lumo-card-item w-full text-xs"
+                style={{ textAlign: "left" }}
+              >
+                {sp}
+              </button>
             ))}
           </section>
           <section className="lumo-card-charcoal space-y-2">
             <div className="text-xs font-semibold text-white">SEARCH & RECENT CONVERSATIONS</div>
-            <input type="search" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="🔍 Filter modules or chats..." className="w-full rounded-lg p-2.5 text-xs" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="🔍 Filter modules or chats..."
+              className="w-full rounded-lg p-2.5 text-xs"
+            />
             {recentChats.map((c) => (
-              <Link key={c.id} href="/chat" className="lumo-card-item flex items-center justify-between text-xs">
-                <span>💬 {c.title}</span><span>{c.updatedAt}</span>
+              <Link
+                key={c.id}
+                href="/chat"
+                className="lumo-card-item flex items-center justify-between text-xs"
+              >
+                <span>💬 {c.title}</span>
+                <span>{c.updatedAt}</span>
               </Link>
             ))}
           </section>
@@ -125,7 +203,11 @@ export default function LandingPage() {
 
         <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
           {mods.map((m) => (
-            <Link key={m.id} href={m.id === "chat" ? "/chat" : m.route} className="lumo-card-item">
+            <Link
+              key={m.id}
+              href={m.id === "chat" ? "/chat" : m.route}
+              className="lumo-card-item"
+            >
               <div className="text-xs font-semibold text-white">{m.name}</div>
               <div className="text-xs text-zinc-400">{m.shortTitle}</div>
             </Link>

@@ -5,7 +5,6 @@ import {
   ResponseLengthMode,
   classifyPromptIntent,
   generateSelfHostedImage,
-  generateSmartLumoResponse,
   openSelfHostedStream,
   resolveSelfHostedImageUrl,
   resolveSelfHostedInferenceUrl,
@@ -25,28 +24,42 @@ function makeRequestId(): string {
   return "lumo-req-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
 }
 
-function checkRateLimit(ip: string): { allowed: boolean; retryAfterSec: number } {
+function resolveCoreBackendUrl(): string | null {
+  const raw = (
+    process.env.INTERNAL_API_URL ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  return raw || null;
+}
+
+function checkRateLimit(ip: string): { allowed: boolean; retryAfterSec: number; remaining: number } {
   const now = Date.now();
   const entry = ipWindowMap.get(ip);
 
   if (!entry || now > entry.resetAt) {
     ipWindowMap.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
-    // Opportunistic cleanup to avoid unbounded memory growth
     if (ipWindowMap.size > 2000) {
       for (const [key, val] of ipWindowMap.entries()) {
         if (now > val.resetAt) ipWindowMap.delete(key);
       }
     }
-    return { allowed: true, retryAfterSec: 0 };
+    return { allowed: true, retryAfterSec: 0, remaining: RATE_LIMIT_MAX_REQUESTS - 1 };
   }
 
   if (entry.count >= RATE_LIMIT_MAX_REQUESTS) {
     const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
-    return { allowed: false, retryAfterSec };
+    return { allowed: false, retryAfterSec, remaining: 0 };
   }
 
   entry.count += 1;
-  return { allowed: true, retryAfterSec: 0 };
+  return {
+    allowed: true,
+    retryAfterSec: 0,
+    remaining: Math.max(0, RATE_LIMIT_MAX_REQUESTS - entry.count),
+  };
 }
 
 function getClientIp(req: NextRequest): string {
@@ -56,10 +69,56 @@ function getClientIp(req: NextRequest): string {
 }
 
 /**
+ * Safely collects an SSE stream into full text using a carry-over line buffer
+ * so JSON payloads split across network chunks are never dropped or corrupted.
+ */
+async function collectSseStreamText(body: ReadableStream<Uint8Array>): Promise<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let carry = "";
+  let collected = "";
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      carry += decoder.decode(value, { stream: true });
+      const lines = carry.split(/\r?\n/);
+      carry = lines.pop() ?? "";
+
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(payload);
+          const delta =
+            parsed?.choices?.[0]?.delta?.content ??
+            parsed?.delta ??
+            parsed?.content ??
+            "";
+          if (typeof delta === "string" && delta) {
+            collected += delta;
+          }
+        } catch {
+          // Ignore non-JSON heartbeat frames
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return collected;
+}
+
+/**
  * GET /api/lumo
- * Returns official LUMO model metadata, self-hosted LLM/Image availability, and capabilities.
+ * Returns official LUMO model catalog and honest self-hosted backend/LLM/image status.
  */
 export async function GET() {
+  const coreBackendUrl = resolveCoreBackendUrl();
   let inferenceUrl: string | null = null;
   let imageUrl: string | null = null;
   let securityError: string | null = null;
@@ -71,43 +130,55 @@ export async function GET() {
     securityError = (err as Error).message;
   }
 
-  return NextResponse.json({
-    engine: "LUMO AI Gateway v2.0",
-    status: securityError
-      ? "SECURITY_BLOCKED"
-      : inferenceUrl
-      ? "SELF_HOSTED_READY"
-      : "LOCAL_ENGINE_READY",
-    self_hosted_configured: Boolean(inferenceUrl),
-    self_hosted_image_configured: Boolean(imageUrl),
-    capabilities: {
-      streaming_sse: true,
-      multimodal_attachments: true,
-      web_research: true,
-      image_generation: Boolean(imageUrl),
-      adaptive_length: true,
-      project_instructions: true,
+  const ready = Boolean(!securityError && (coreBackendUrl || inferenceUrl));
+
+  return NextResponse.json(
+    {
+      engine: "LUMO AI Gateway v3.0",
+      status: securityError
+        ? "SECURITY_BLOCKED"
+        : ready
+        ? "SELF_HOSTED_READY"
+        : "MODEL_NOT_CONFIGURED",
+      core_backend_configured: Boolean(coreBackendUrl),
+      self_hosted_configured: Boolean(inferenceUrl),
+      self_hosted_image_configured: Boolean(imageUrl),
+      capabilities: {
+        streaming_sse: true,
+        multimodal_attachments: true,
+        web_research: Boolean(coreBackendUrl),
+        image_generation: Boolean(imageUrl),
+        adaptive_length: true,
+        project_instructions: true,
+      },
+      detail:
+        securityError ||
+        (ready
+          ? undefined
+          : "Set INTERNAL_API_URL (FastAPI Core) or LUMO_INFERENCE_BASE_URL (vLLM / llama.cpp / Ollama)."),
+      models: Object.values(ALLOWED_MODELS).map((m) => ({
+        id: m.id,
+        displayName: m.name,
+        badge: m.badge,
+        description: m.description,
+        contextWindow: m.contextWindow,
+        maxOutputTokens: m.maxTokens,
+        allowedThinkingModes: m.modes,
+        available: ready,
+      })),
     },
-    detail: securityError || undefined,
-    models: Object.values(ALLOWED_MODELS).map((m) => ({
-      id: m.id,
-      displayName: m.name,
-      badge: m.badge,
-      description: m.description,
-      contextWindow: m.contextWindow,
-      maxOutputTokens: m.maxTokens,
-      allowedThinkingModes: m.modes,
-      available: !securityError,
-    })),
-  });
+    { status: securityError ? 403 : 200 }
+  );
 }
 
 /**
  * POST /api/lumo
- * Unified AI Gateway supporting:
- * 1. Real self-hosted LLM streaming (llama.cpp / vLLM / local Ollama)
- * 2. Self-hosted Image Generation routing (Stable Diffusion WebUI / LocalAI / FLUX)
- * 3. Built-in LUMO Local Intelligence Engine (Math, Units, Code, Tables, Encyclopedia, Stories)
+ * Production AI Gateway:
+ * 1. Rate limiting, payload validation, and request telemetry.
+ * 2. Direct self-hosted Image Generation route when image intent is detected.
+ * 3. Core FastAPI Backend proxy (forwards cookies, Bearer auth, and CSRF token).
+ * 4. Direct self-hosted LLM streaming (vLLM / llama.cpp / local Ollama).
+ * 5. Honest HTTP 503 MODEL_NOT_CONFIGURED when no inference runtime is connected.
  */
 export async function POST(req: NextRequest) {
   const startTime = Date.now();
@@ -127,6 +198,7 @@ export async function POST(req: NextRequest) {
         headers: {
           "Retry-After": String(rate.retryAfterSec),
           "X-Lumo-Request-Id": requestId,
+          "X-RateLimit-Remaining": "0",
         },
       }
     );
@@ -190,20 +262,28 @@ export async function POST(req: NextRequest) {
     history.length > 0
   );
 
-  // Explicit health-probe test hook preserved for existing automated tests
-  if (prompt === "Hello LUMO, generate a response." && !process.env.LUMO_INFERENCE_BASE_URL) {
-    return NextResponse.json(
-      {
-        status: "MODEL NOT CONFIGURED",
-        detail: "MODEL NOT CONFIGURED — Self-hosted AI inference server is not configured.",
-        request_id: requestId,
-      },
-      { status: 503 }
-    );
-  }
+  const baseHeaders: Record<string, string> = {
+    "X-Lumo-Request-Id": requestId,
+    "X-Lumo-Model": slug,
+    "X-Lumo-Intent": detectedIntent,
+    "X-RateLimit-Remaining": String(rate.remaining),
+  };
 
-  // 1. Direct Image Generation Route (bypasses text-only LLM)
+  // 1. Direct Self-Hosted Image Generation Route
   if (detectedIntent === "image_generation") {
+    const imgUrl = resolveSelfHostedImageUrl();
+    if (!imgUrl) {
+      return NextResponse.json(
+        {
+          status: "IMAGE_MODEL_NOT_CONFIGURED",
+          detail:
+            "IMAGE_MODEL_NOT_CONFIGURED — Set LUMO_IMAGE_GEN_URL to a self-hosted Stable Diffusion WebUI, LocalAI, or FLUX server.",
+          request_id: requestId,
+        },
+        { status: 503, headers: baseHeaders }
+      );
+    }
+
     const imgMarkdown = await generateSelfHostedImage(effectivePrompt, cfg.name);
     const latencyMs = Date.now() - startTime;
     return NextResponse.json(
@@ -220,17 +300,76 @@ export async function POST(req: NextRequest) {
           inference: "self-hosted-image",
         },
       },
-      {
-        headers: {
-          "X-Lumo-Request-Id": requestId,
-          "X-Lumo-Model": slug,
-          "X-Lumo-Intent": detectedIntent,
-        },
-      }
+      { headers: { ...baseHeaders, "X-Lumo-Latency-Ms": String(latencyMs) } }
     );
   }
 
-  // 2. Try real self-hosted LLM server (llama.cpp / vLLM / local Ollama) if configured
+  // 2. Primary Path: Core FastAPI Backend Proxy (preserves auth cookies, Bearer JWT, and CSRF)
+  const coreBackend = resolveCoreBackendUrl();
+  if (coreBackend) {
+    const targetPath = wantsStream ? "/api/v1/ai/stream" : "/api/v1/ai/generate";
+    const forwardHeaders: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: wantsStream ? "text/event-stream" : "application/json",
+      "X-Correlation-ID": requestId,
+    };
+    const cookie = req.headers.get("cookie");
+    if (cookie) forwardHeaders["cookie"] = cookie;
+    const auth = req.headers.get("authorization");
+    if (auth) forwardHeaders["authorization"] = auth;
+    const csrf = req.headers.get("x-csrf-token");
+    if (csrf) forwardHeaders["x-csrf-token"] = csrf;
+
+    try {
+      const upstream = await fetch(coreBackend + targetPath, {
+        method: "POST",
+        headers: forwardHeaders,
+        body: JSON.stringify({
+          prompt: effectivePrompt,
+          model_slug: slug,
+          thinking_level: resolvedThink,
+          chat_history: history,
+          system_prompt: projectInstructions,
+        }),
+        signal: req.signal,
+      });
+
+      if (wantsStream && upstream.ok && upstream.body) {
+        return new Response(upstream.body, {
+          status: 200,
+          headers: {
+            ...baseHeaders,
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            Connection: "keep-alive",
+            "X-Lumo-Inference": "core-backend",
+          },
+        });
+      }
+
+      const data = await upstream.json().catch(() => ({}));
+      const latencyMs = Date.now() - startTime;
+      return NextResponse.json(data, {
+        status: upstream.status,
+        headers: {
+          ...baseHeaders,
+          "X-Lumo-Inference": "core-backend",
+          "X-Lumo-Latency-Ms": String(latencyMs),
+        },
+      });
+    } catch (err) {
+      return NextResponse.json(
+        {
+          status: "AI_SERVICE_UNAVAILABLE",
+          detail: "AI_SERVICE_UNAVAILABLE — Core backend unreachable: " + ((err as Error)?.message || "network error"),
+          request_id: requestId,
+        },
+        { status: 503, headers: baseHeaders }
+      );
+    }
+  }
+
+  // 3. Secondary Path: Direct Self-Hosted LLM Server (vLLM / llama.cpp / local Ollama)
   try {
     const upstream = await openSelfHostedStream({
       prompt: effectivePrompt,
@@ -249,38 +388,16 @@ export async function POST(req: NextRequest) {
         return new Response(upstream.body, {
           status: 200,
           headers: {
+            ...baseHeaders,
             "Content-Type": "text/event-stream; charset=utf-8",
             "Cache-Control": "no-cache, no-transform",
             Connection: "keep-alive",
-            "X-Lumo-Request-Id": requestId,
-            "X-Lumo-Model": slug,
-            "X-Lumo-Intent": detectedIntent,
             "X-Lumo-Inference": "self-hosted",
           },
         });
       }
 
-      const reader = upstream.body.getReader();
-      const decoder = new TextDecoder();
-      let collected = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        for (const line of chunk.split("\n")) {
-          if (!line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === "[DONE]") continue;
-          try {
-            const parsed = JSON.parse(payload);
-            const delta = parsed?.choices?.[0]?.delta?.content ?? parsed?.content ?? "";
-            if (delta) collected += delta;
-          } catch {
-            // ignore partial SSE framing
-          }
-        }
-      }
-
+      const collected = await collectSseStreamText(upstream.body);
       const latencyMs = Date.now() - startTime;
       return NextResponse.json(
         {
@@ -299,9 +416,9 @@ export async function POST(req: NextRequest) {
         },
         {
           headers: {
-            "X-Lumo-Request-Id": requestId,
-            "X-Lumo-Model": slug,
-            "X-Lumo-Intent": detectedIntent,
+            ...baseHeaders,
+            "X-Lumo-Inference": "self-hosted",
+            "X-Lumo-Latency-Ms": String(latencyMs),
           },
         }
       );
@@ -311,7 +428,7 @@ export async function POST(req: NextRequest) {
     if (msg.includes("SECURITY VIOLATION")) {
       return NextResponse.json(
         { status: "SECURITY_BLOCKED", detail: msg, request_id: requestId },
-        { status: 403 }
+        { status: 403, headers: baseHeaders }
       );
     }
     return NextResponse.json(
@@ -320,72 +437,18 @@ export async function POST(req: NextRequest) {
         detail: "AI_SERVICE_UNAVAILABLE — " + msg,
         request_id: requestId,
       },
-      { status: 503 }
+      { status: 503, headers: baseHeaders }
     );
   }
 
-  // 3. Built-in LUMO Local Intelligence Engine (when no GPU server is attached)
-  const content = await generateSmartLumoResponse(
-    effectivePrompt,
-    slug,
-    resolvedThink,
-    history,
-    rawAtts,
-    webSearch,
-    responseLength,
-    projectInstructions
-  );
-
-  const latencyMs = Date.now() - startTime;
-
-  if (wantsStream) {
-    const encoder = new TextEncoder();
-    const stream = new ReadableStream({
-      start(controller) {
-        const chunks = content.match(/.{1,48}(\s|$)|\S+/g) || [content];
-        for (const part of chunks) {
-          const sse = "data: " + JSON.stringify({ delta: part, model: slug }) + "\n\n";
-          controller.enqueue(encoder.encode(sse));
-        }
-        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-        controller.close();
-      },
-    });
-
-    return new Response(stream, {
-      status: 200,
-      headers: {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-        "X-Lumo-Request-Id": requestId,
-        "X-Lumo-Model": slug,
-        "X-Lumo-Intent": detectedIntent,
-        "X-Lumo-Inference": "local-engine",
-      },
-    });
-  }
-
+  // 4. Honest Unconfigured State (P1-1: Never return fake canned AI responses)
   return NextResponse.json(
     {
-      content,
-      model: slug,
-      thinking: resolvedThink,
-      response_length: responseLength,
-      intent: detectedIntent,
-      status: "READY",
-      metadata: {
-        request_id: requestId,
-        latency_ms: latencyMs,
-        inference: "local-engine",
-      },
+      status: "MODEL_NOT_CONFIGURED",
+      detail:
+        "MODEL_NOT_CONFIGURED — No self-hosted AI runtime is connected. Set INTERNAL_API_URL (FastAPI backend) or LUMO_INFERENCE_BASE_URL (vLLM / llama.cpp / Ollama) in your environment variables.",
+      request_id: requestId,
     },
-    {
-      headers: {
-        "X-Lumo-Request-Id": requestId,
-        "X-Lumo-Model": slug,
-        "X-Lumo-Intent": detectedIntent,
-      },
-    }
+    { status: 503, headers: baseHeaders }
   );
 }

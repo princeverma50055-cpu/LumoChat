@@ -4,35 +4,36 @@ services:
     runtime: python
     region: singapore
     plan: free
-    buildCommand: pip install --upgrade pip && pip install -r backend/requirements.txt
-    startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"
+    rootDir: backend
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: gunicorn app.main:app -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:$PORT --workers 2 --timeout 120
     healthCheckPath: /api/v1/system/health
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.7"
-      - key: PYTHONPATH
-        value: ".:backend:services/api:services"
       - key: ENVIRONMENT
         value: "production"
       - key: LUMO_AUTO_CREATE_TABLES
-        value: "true"
+        value: "false"
       - key: LUMO_AUTO_SEED
-        value: "true"
+        value: "false"
       - key: DATABASE_URL
-        sync: false  # Paste your Neon.tech PostgreSQL connection string in Render Dashboard
+        sync: false
+      - key: REDIS_URL
+        sync: false
       - key: CORS_ALLOWED_ORIGINS
-        value: "https://lumochat-theta.vercel.app,https://projectxhub.in,https://www.projectxhub.in,http://localhost:3000"
+        value: "https://lumochat-theta.vercel.app,https://projectxhub.in,https://www.projectxhub.in"
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: CSRF_SECRET_KEY
         generateValue: true
       - key: COOKIE_SECURE
         value: "true"
-      - key: COOKIE_SAMESITE
-        value: "none"
-      - key: LUMO_INFERENCE_PROVIDER
+      - key: COOKIE_CROSS_SITE
+        value: "true"
+      - key: LUMO_INFERENCE_BACKEND
         value: "vllm"
       - key: LUMO_INFERENCE_BASE_URL
         sync: false
-      - key: LUMO_SEARXNG_BASE_URL
+      - key: LUMO_SEARXNG_URL
         sync: false

@@ -1,38 +1,26 @@
-# LUMO — Intelligence Without Limits.
+# LUMO AI — Self-Hosted AI Platform
 
-**Official Product:** LUMO (Main Product: LUMO CHAT)  
-**Parent Organization:** ProjectX Hub ([https://projectxhub.in](https://projectxhub.in))  
-**Founder & Owner:** Prince Verma — Founder & Owner, LUMO | ProjectX Hub  
+Built by **Prince Verma** under **ProjectX Hub** (`https://projectxhub.in`).
 
-LUMO is an independent, full-stack AI platform engineered for intelligent conversations, live web research, sandboxed code assistance, multimodal vision, speech interaction, document RAG, autonomous tool-using agents, and an OpenAI-protocol-compatible developer API (`lumo_live_` / `lumo_test_`).
+## Architecture
 
----
+- **Web App (`apps/web`):** Next.js 15 (React 19), mobile-first dark UI with `#F97316` orange accent, English + Hinglish support, real SSE streaming, and safe Markdown/LaTeX/Code rendering.
+- **Core API (`backend/app`):** FastAPI + SQLAlchemy Async (`PostgreSQL` + `pgvector`), Redis rate limiting, Argon2id authentication, fail-closed CSRF, SSRF-safe web fetcher, tool-calling agent loop, and self-hosted inference proxy.
+- **Inference:** 100% self-hosted via OpenAI-compatible endpoints (`vLLM`, `llama.cpp`, or local `Ollama`). External hosted AI providers are blocked at runtime.
 
-## Core Engineering Principles
+## Official Model Profiles
 
-1. **100% Independent AI Infrastructure:** LUMO never connects to OpenAI, Gemini, Anthropic, Groq, Together AI, or OpenRouter at runtime. All inference runs on self-hosted model servers (`llama.cpp`, `Ollama` for local dev, or `vLLM` for GPU clusters).
-2. **Strict Technical Honesty:** No hardcoded chatbot replies, no simulated token streaming, no fabricated citations, and no fake payment completions. If a model or external provider (such as Razorpay or Whisper) is not configured, LUMO reports the exact status (`MODEL NOT CONFIGURED`, `AI SERVICE UNAVAILABLE`, `PAYMENT PROVIDER NOT CONFIGURED`).
-3. **Clear Model Distinction:** LUMO distinguishes between self-hosted open-weight checkpoints (used in Phases 4–13) and the long-term original LUMO foundation model research pipeline (Phase 14).
+| Profile Slug | Display Name | Default Mode |
+| :--- | :--- | :--- |
+| `lumo-lite` | ⚡ LUMO Lite | `fast` |
+| `lumo-pro` | ✦ LUMO Pro | `balanced` |
+| `lumo-pro-ultra` | 🚀 LUMO Pro Ultra | `deep` |
+| `lumo-argon-ultra` | 🔥 Argon Ultra | `high` |
 
----
+## Honest Unconfigured Behavior
 
-## Deployment Topologies (₹0 Development vs. Production)
+If a self-hosted LLM, embedding server, SearXNG instance, image generator, sandbox runner, SMTP server, or Razorpay key is not configured, LUMO returns explicit status codes (`MODEL_NOT_CONFIGURED`, `EMBEDDING_NOT_CONFIGURED`, `SANDBOX_NOT_CONFIGURED`, `PAYMENT_PROVIDER_NOT_CONFIGURED`, `EMAIL_NOT_CONFIGURED`) instead of fabricated outputs.
 
-### Path A: Zero-Budget Development & Testing Environment (₹0 Cost)
-- Runs PostgreSQL 16 (`pgvector`), Redis 7, and SearXNG locally via Docker Compose.
-- Runs small quantized open-weight GGUF models (e.g., Qwen2.5-1.5B/3B-Instruct Q4_K_M) on CPU/iGPU via `llama.cpp`.
-- Unconfigured optional features (Razorpay, GPU Vision, SMTP) gracefully report their disabled state without crashing.
+## Production Deployment
 
-### Path B: Production Environment
-- Dedicated Linux server(s) behind Nginx with TLS 1.3.
-- Dedicated GPU instance running `vLLM` or CUDA-compiled `llama-server`.
-- Managed or dedicated PostgreSQL 16 + encrypted backups, Redis 7, Prometheus/Grafana observability, and live Razorpay webhook verification.
-
----
-
-## Phase 0 Quickstart Commands
-
-### 1. Create and Validate Environment Configuration
-```bash
-cp .env.example .env
-python3 scripts/setup/validate_env.py
+Configure `.env` from `.env.example` and deploy with `docker-compose.prod.yml` or `render.yaml` + Vercel (`apps/web`).

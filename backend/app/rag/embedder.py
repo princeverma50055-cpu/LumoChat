@@ -1,80 +1,121 @@
-import hashlib
+"""
+LUMO Self-Hosted Embedding Client (Phase 3 — P1-8)
+- Removes fake SHA-512 deterministic fallback vectors.
+- Fails loudly with EMBEDDING_NOT_CONFIGURED when unconfigured or unreachable.
+- Defaults to multilingual `BAAI/bge-m3` (1024-d) via dedicated TEI / OpenAI-compatible server.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
 import logging
 import math
 import os
-from typing import List
+from typing import List, Optional
+
 import httpx
 
 logger = logging.getLogger("lumo.rag.embedder")
 
-EMBEDDING_DIM = 1536
-DEFAULT_EMBEDDING_MODEL = os.getenv("LUMO_EMBEDDING_MODEL", "bge-large-en-v1.5")
-EMBEDDING_BASE_URL = os.getenv("LUMO_EMBEDDING_URL", "http://localhost:8001/v1")
+DEFAULT_EMBEDDING_MODEL = os.getenv("LUMO_EMBEDDING_MODEL", "BAAI/bge-m3")
+DEFAULT_EMBEDDING_DIM = int(os.getenv("LUMO_EMBEDDING_DIM", "1024"))
+
+
+class EmbeddingNotConfiguredError(RuntimeError):
+    """Raised when no self-hosted embedding service is configured or reachable."""
+
+
+@dataclass
+class EmbeddingBatchResult:
+    model: str
+    dimension: int
+    vectors: List[List[float]]
+
 
 class LocalEmbeddingGenerator:
     def __init__(
         self,
-        model_name: str = DEFAULT_EMBEDDING_MODEL,
-        base_url: str = EMBEDDING_BASE_URL,
-        dimension: int = EMBEDDING_DIM,
+        model_name: Optional[str] = None,
+        base_url: Optional[str] = None,
+        dimension: Optional[int] = None,
         timeout: float = 15.0,
-    ):
-        self.model_name = model_name
-        self.base_url = base_url.rstrip("/")
-        self.dimension = dimension
+    ) -> None:
+        self.model_name = (model_name or os.getenv("LUMO_EMBEDDING_MODEL") or DEFAULT_EMBEDDING_MODEL).strip()
+        raw_url = base_url if base_url is not None else os.getenv("LUMO_EMBEDDING_URL", "")
+        self.base_url = raw_url.strip().rstrip("/")
+        self.dimension = dimension or int(os.getenv("LUMO_EMBEDDING_DIM", str(DEFAULT_EMBEDDING_DIM)))
         self.timeout = timeout
 
-    async def embed_texts(self, texts: List[str]) -> List[List[float]]:
-        if not texts:
-            return []
+    def is_configured(self) -> bool:
+        return bool(self.base_url)
 
+    def _resolve_endpoint(self) -> str:
+        if self.base_url.endswith("/embeddings"):
+            return self.base_url
+        if self.base_url.endswith("/v1"):
+            return f"{self.base_url}/embeddings"
+        return f"{self.base_url}/v1/embeddings"
+
+    async def embed_batch(self, texts: List[str]) -> EmbeddingBatchResult:
+        if not texts:
+            return EmbeddingBatchResult(model=self.model_name, dimension=self.dimension, vectors=[])
+
+        if not self.is_configured():
+            raise EmbeddingNotConfiguredError(
+                "EMBEDDING_NOT_CONFIGURED — Set LUMO_EMBEDDING_URL to a self-hosted embedding service (e.g. text-embeddings-inference)."
+            )
+
+        endpoint = self._resolve_endpoint()
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.post(
-                    f"{self.base_url}/embeddings",
+                    endpoint,
                     json={"model": self.model_name, "input": texts},
                 )
-                if response.status_code == 200:
-                    payload = response.json()
-                    raw_vectors = [item["embedding"] for item in payload["data"]]
-                    return [self._fit_and_normalize(v) for v in raw_vectors]
         except Exception as exc:
-            logger.debug(
-                f"Remote embedding endpoint unreachable ({exc}); using deterministic local vector projection."
+            raise EmbeddingNotConfiguredError(
+                f"EMBEDDING_SERVICE_UNAVAILABLE — Could not reach {endpoint}: {exc}"
+            ) from exc
+
+        if response.status_code != 200:
+            raise EmbeddingNotConfiguredError(
+                f"EMBEDDING_SERVICE_ERROR — Embedding server returned HTTP {response.status_code}."
             )
 
-        return [self.deterministic_embed(text) for text in texts]
+        payload = response.json()
+        raw_items = payload.get("data") or []
+        if len(raw_items) != len(texts):
+            raise EmbeddingNotConfiguredError(
+                f"EMBEDDING_SERVICE_ERROR — Expected {len(texts)} vectors, got {len(raw_items)}."
+            )
+
+        vectors: List[List[float]] = []
+        actual_dim = 0
+        for item in raw_items:
+            vec = [float(x) for x in item["embedding"]]
+            if actual_dim == 0:
+                actual_dim = len(vec)
+            vectors.append(self._l2_normalize(vec))
+
+        return EmbeddingBatchResult(
+            model=str(payload.get("model") or self.model_name),
+            dimension=actual_dim or self.dimension,
+            vectors=vectors,
+        )
+
+    async def embed_texts(self, texts: List[str]) -> List[List[float]]:
+        result = await self.embed_batch(texts)
+        return result.vectors
 
     async def embed_query(self, query: str) -> List[float]:
         vectors = await self.embed_texts([query])
         return vectors[0]
 
-    def deterministic_embed(self, text: str) -> List[float]:
-        """Deterministic L2-normalized 1536-d vector projection using token n-gram hashing."""
-        vec = [0.0] * self.dimension
-        tokens = text.lower().split() or [text.lower()]
-
-        for token in tokens:
-            digest = hashlib.sha512(token.encode("utf-8")).digest()
-            for i in range(0, len(digest), 4):
-                bucket = int.from_bytes(digest[i : i + 2], "big") % self.dimension
-                sign = 1.0 if (digest[i + 2] % 2 == 0) else -1.0
-                weight = (digest[i + 3] / 255.0) + 0.1
-                vec[bucket] += sign * weight
-
-        return self._l2_normalize(vec)
-
-    def _fit_and_normalize(self, vector: List[float]) -> List[float]:
-        if len(vector) < self.dimension:
-            padded = list(vector) + [0.0] * (self.dimension - len(vector))
-            return self._l2_normalize(padded)
-        return self._l2_normalize(vector[: self.dimension])
-
     @staticmethod
     def _l2_normalize(vector: List[float]) -> List[float]:
         norm = math.sqrt(sum(x * x for x in vector))
         if norm < 1e-12:
-            return [1.0 / math.sqrt(len(vector))] * len(vector)
+            return vector
         return [round(x / norm, 6) for x in vector]
+
 
 embedding_generator = LocalEmbeddingGenerator()

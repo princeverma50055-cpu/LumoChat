@@ -53,6 +53,7 @@ from backend.app.api.routers import (
     system,
     vision_voice,
 )
+from backend.app.api.v1 import research as deep_research_v1
 
 logger = logging.getLogger("lumo.main")
 logging.basicConfig(
@@ -236,6 +237,7 @@ def create_lumo_app() -> FastAPI:
     app.include_router(billing.router)
     app.include_router(admin.router)
     app.include_router(research.router)
+    app.include_router(deep_research_v1.router, prefix="/api/v1")
 
     @app.get("/", tags=["Discovery"])
     async def root_discovery() -> dict:

@@ -185,9 +185,12 @@ export const Markdown: React.FC<MarkdownProps> = ({ content, isStreaming = false
 
   return (
     <div style={{ fontSize: 15.5, lineHeight: 1.68, wordBreak: "break-word" }}>
-      {blocks.map((blk, idx) => (
-        <MarkdownBlock && - 1} block="{blk}" blocks.length idx="==" isStreaming="{isStreaming" key="{idx}" onToast="{onToast}"/>
-      ))}
+      {blocks.map((blk, idx) => {
+        const isLastStreaming = isStreaming && idx === blocks.length - 1;
+        return (
+          <MarkdownBlock block="{blk}" isStreaming="{isLastStreaming}" key="{idx}" onToast="{onToast}"/>
+        );
+      })}
     </div>
   );
 };

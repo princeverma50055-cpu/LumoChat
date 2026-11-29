@@ -35,6 +35,28 @@ function resolveCoreBackendUrl(): string | null {
   return raw || null;
 }
 
+function mapThinkingLevelForBackend(rawThink: string): "fast" | "standard" | "high" {
+  const t = (rawThink || "").toLowerCase();
+  if (t === "fast") return "fast";
+  if (t === "deep" || t === "high") return "high";
+  return "standard";
+}
+
+function sanitizeHistoryForBackend(
+  rawHistory: unknown
+): Array<{ role: "user" | "assistant"; content: string }> | undefined {
+  if (!Array.isArray(rawHistory)) return undefined;
+  const cleaned: Array<{ role: "user" | "assistant"; content: string }> = [];
+  for (const item of rawHistory.slice(-20)) {
+    const role = item?.role === "assistant" ? "assistant" : item?.role === "user" ? "user" : null;
+    const content = typeof item?.content === "string" ? item.content.trim() : "";
+    if (role && content.length > 0) {
+      cleaned.push({ role, content });
+    }
+  }
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 function checkRateLimit(ip: string): { allowed: boolean; retryAfterSec: number; remaining: number } {
   const now = Date.now();
   const entry = ipWindowMap.get(ip);
@@ -212,7 +234,7 @@ export async function POST(req: NextRequest) {
   const responseLength: ResponseLengthMode =
     rawLength === "short" || rawLength === "detailed" ? rawLength : "balanced";
   const projectInstructions =
-    typeof b?.project_instructions === "string"
+    typeof b?.project_instructions === "string" && b.project_instructions.trim()
       ? b.project_instructions.trim().slice(0, 2500)
       : undefined;
 
@@ -254,6 +276,7 @@ export async function POST(req: NextRequest) {
   }
 
   const resolvedThink = cfg.modes.includes(think) ? think : cfg.modes[0];
+  const backendThink = mapThinkingLevelForBackend(resolvedThink);
   const effectivePrompt = prompt || "Analyze attached file(s).";
   const detectedIntent = classifyPromptIntent(
     effectivePrompt,
@@ -320,6 +343,8 @@ export async function POST(req: NextRequest) {
     const csrf = req.headers.get("x-csrf-token");
     if (csrf) forwardHeaders["x-csrf-token"] = csrf;
 
+    const cleanHistory = sanitizeHistoryForBackend(history);
+
     try {
       const upstream = await fetch(coreBackend + targetPath, {
         method: "POST",
@@ -327,9 +352,10 @@ export async function POST(req: NextRequest) {
         body: JSON.stringify({
           prompt: effectivePrompt,
           model_slug: slug,
-          thinking_level: resolvedThink,
-          chat_history: history,
-          system_prompt: projectInstructions,
+          thinking_level: backendThink,
+          stream: wantsStream,
+          ...(cleanHistory ? { chat_history: cleanHistory } : {}),
+          ...(projectInstructions ? { system_prompt: projectInstructions } : {}),
         }),
         signal: req.signal,
       });

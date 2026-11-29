@@ -1,11 +1,12 @@
-import ast
-import asyncio
-import os
-import tempfile
-import time
+from __future__ import annotations
+
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Optional, Set
+import os
+import time
+from typing import Optional
+
+import httpx
+
 
 @dataclass
 class SandboxExecutionResult:
@@ -16,61 +17,47 @@ class SandboxExecutionResult:
     execution_ms: int
     timed_out: bool = False
 
+
 class SecurityViolationError(ValueError):
-    """Raised when sandbox code attempts forbidden host or network operations."""
-    pass
+    """Raised when sandbox code attempts forbidden operations."""
+
+
+class SandboxNotConfiguredError(RuntimeError):
+    """Raised when isolated sandbox execution is disabled or not configured."""
+
 
 class IsolatedCodeSandboxRunner:
-    FORBIDDEN_PYTHON_MODULES: Set[str] = {
-        "subprocess",
-        "socket",
-        "shutil",
-        "pty",
-        "ctypes",
-        "multiprocessing",
-        "urllib",
-        "http",
-        "ftplib",
-        "telnetlib",
-    }
-    FORBIDDEN_PYTHON_BUILTINS: Set[str] = {"eval", "exec", "compile", "__import__", "open"}
+    """
+    P0-4 FIX: Host subprocess execution has been removed.
+    Code execution is OFF by default (`CODE_SANDBOX_ENABLED=false`).
+    When enabled, jobs are delegated strictly to an isolated container runner
+    service (`CODE_SANDBOX_RUNNER_URL`) running with --network none, --read-only,
+    memory/CPU/PIDs limits, and non-root UID 65534.
+    """
 
-    def __init__(self, max_output_bytes: int = 32768):
+    SUPPORTED_LANGUAGES = frozenset({"python", "javascript", "bash"})
+
+    def __init__(
+        self,
+        max_output_bytes: int = 32768,
+        runner_url: Optional[str] = None,
+        enabled: Optional[bool] = None,
+    ) -> None:
         self.max_output_bytes = max_output_bytes
+        self.runner_url = (
+            runner_url
+            if runner_url is not None
+            else os.getenv("CODE_SANDBOX_RUNNER_URL", "").strip().rstrip("/")
+        )
+        self.enabled = (
+            enabled
+            if enabled is not None
+            else os.getenv("CODE_SANDBOX_ENABLED", "false").strip().lower() == "true"
+        )
+        self.runner_secret = os.getenv("CODE_SANDBOX_RUNNER_SECRET", "").strip()
 
-    def validate_python_safety(self, source_code: str) -> None:
-        """Inspects Python AST to block dangerous imports, file I/O, or dunder escapes."""
-        try:
-            tree = ast.parse(source_code)
-        except SyntaxError:
-            # Allow syntax errors to be reported naturally by the Python interpreter
-            return
-
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    root_mod = alias.name.split(".")[0]
-                    if root_mod in self.FORBIDDEN_PYTHON_MODULES:
-                        raise SecurityViolationError(
-                            f"Import of restricted module '{root_mod}' is blocked in LUMO Sandbox."
-                        )
-            elif isinstance(node, ast.ImportFrom):
-                if node.module:
-                    root_mod = node.module.split(".")[0]
-                    if root_mod in self.FORBIDDEN_PYTHON_MODULES:
-                        raise SecurityViolationError(
-                            f"Import from restricted module '{root_mod}' is blocked in LUMO Sandbox."
-                        )
-            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                if node.func.id in self.FORBIDDEN_PYTHON_BUILTINS:
-                    raise SecurityViolationError(
-                        f"Call to restricted builtin '{node.func.id}()' is blocked in LUMO Sandbox."
-                    )
-            elif isinstance(node, ast.Attribute) and node.attr.startswith("__") and node.attr.endswith("__"):
-                if node.attr in {"__subclasses__", "__globals__", "__builtins__", "__mro__"}:
-                    raise SecurityViolationError(
-                        f"Access to restricted dunder attribute '{node.attr}' is blocked."
-                    )
+    def is_available(self) -> bool:
+        return bool(self.enabled and self.runner_url)
 
     async def execute(
         self,
@@ -79,66 +66,55 @@ class IsolatedCodeSandboxRunner:
         stdin: Optional[str] = None,
         timeout_seconds: float = 5.0,
     ) -> SandboxExecutionResult:
-        if language == "python":
-            self.validate_python_safety(source_code)
-            ext, cmd_prefix = ".py", ["python3", "-I", "-B"]
-        elif language == "javascript":
-            ext, cmd_prefix = ".js", ["node"]
-        elif language == "bash":
-            ext, cmd_prefix = ".sh", ["bash", "--noprofile", "--norc"]
-        else:
+        if not self.is_available():
+            raise SandboxNotConfiguredError(
+                "SANDBOX_NOT_CONFIGURED — Isolated code sandbox is disabled. "
+                "Set CODE_SANDBOX_ENABLED=true and CODE_SANDBOX_RUNNER_URL to an isolated container runner."
+            )
+
+        clean_lang = (language or "").strip().lower()
+        if clean_lang not in self.SUPPORTED_LANGUAGES:
             raise ValueError(f"Unsupported sandbox language: {language}")
 
-        with tempfile.TemporaryDirectory(prefix="lumo_sbx_") as tmp_dir:
-            script_path = Path(tmp_dir) / f"main{ext}"
-            script_path.write_text(source_code, encoding="utf-8")
+        bounded_timeout = max(1.0, min(float(timeout_seconds), 15.0))
+        headers = {"Content-Type": "application/json"}
+        if self.runner_secret:
+            headers["X-Sandbox-Token"] = self.runner_secret
 
-            clean_env = {
-                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                "HOME": tmp_dir,
-                "TMPDIR": tmp_dir,
-                "PYTHONDONTWRITEBYTECODE": "1",
-                "PYTHONUNBUFFERED": "1",
-            }
-
-            start_t = time.perf_counter()
-            timed_out = False
-
-            proc = await asyncio.create_subprocess_exec(
-                *cmd_prefix,
-                str(script_path),
-                stdin=asyncio.subprocess.PIPE if stdin else asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=tmp_dir,
-                env=clean_env,
-            )
-
-            try:
-                stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                    proc.communicate(input=stdin.encode("utf-8") if stdin else None),
-                    timeout=timeout_seconds,
+        start_t = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=bounded_timeout + 3.0) as client:
+                resp = await client.post(
+                    f"{self.runner_url}/execute",
+                    headers=headers,
+                    json={
+                        "language": clean_lang,
+                        "source_code": source_code,
+                        "stdin": stdin or "",
+                        "timeout_seconds": bounded_timeout,
+                        "max_output_bytes": self.max_output_bytes,
+                    },
                 )
-                exit_code = proc.returncode if proc.returncode is not None else 0
-            except asyncio.TimeoutError:
-                timed_out = True
-                proc.kill()
-                await proc.wait()
-                stdout_bytes = b""
-                stderr_bytes = f"Execution timed out after {timeout_seconds:.1f} seconds.".encode("utf-8")
-                exit_code = 124
+        except Exception as exc:
+            raise SandboxNotConfiguredError(
+                f"SANDBOX_UNAVAILABLE — Isolated sandbox runner unreachable: {exc}"
+            ) from exc
 
-            elapsed_ms = int((time.perf_counter() - start_t) * 1000)
-            stdout_str = stdout_bytes[: self.max_output_bytes].decode("utf-8", errors="replace")
-            stderr_str = stderr_bytes[: self.max_output_bytes].decode("utf-8", errors="replace")
-
-            return SandboxExecutionResult(
-                language=language,
-                stdout=stdout_str,
-                stderr=stderr_str,
-                exit_code=exit_code,
-                execution_ms=elapsed_ms,
-                timed_out=timed_out,
+        if resp.status_code != 200:
+            raise SandboxNotConfiguredError(
+                f"SANDBOX_ERROR — Runner returned HTTP {resp.status_code}"
             )
+
+        data = resp.json()
+        elapsed_ms = int(data.get("execution_ms") or (time.perf_counter() - start_t) * 1000)
+        return SandboxExecutionResult(
+            language=clean_lang,
+            stdout=str(data.get("stdout", ""))[: self.max_output_bytes],
+            stderr=str(data.get("stderr", ""))[: self.max_output_bytes],
+            exit_code=int(data.get("exit_code", 1)),
+            execution_ms=elapsed_ms,
+            timed_out=bool(data.get("timed_out", False)),
+        )
+
 
 sandbox_runner = IsolatedCodeSandboxRunner()

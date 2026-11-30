@@ -9,6 +9,7 @@ import { DeepResearchPanel } from "@/components/chat/DeepResearchPanel";
 import { CouncilPanel } from "@/components/chat/CouncilPanel";
 import { SchedulerPanel } from "@/components/chat/SchedulerPanel";
 import { BrowserAgentPanel } from "@/components/chat/BrowserAgentPanel";
+import { McpHubPanel } from "@/components/chat/McpHubPanel";
 
 const PROMPTS = [
   "25% of 480 + (256 * 16) kitna hota hai?",
@@ -28,6 +29,7 @@ export default function LandingPage() {
   const [showCouncil, setShowCouncil] = useState(false);
   const [showScheduler, setShowScheduler] = useState(false);
   const [showBrowserAgent, setShowBrowserAgent] = useState(false);
+  const [showMcpHub, setShowMcpHub] = useState(false);
   const [recentChats, setRecentChats] = useState([
     { id: "conv-1", title: "LUMO Architecture & Self-Hosted Setup", updatedAt: "Recent" },
   ]);
@@ -113,6 +115,13 @@ export default function LandingPage() {
             >
               🌐 Browser Agent
             </button>
+            <button
+              type="button"
+              onClick={() => setShowMcpHub((prev) => !prev)}
+              className={showMcpHub ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🔌 MCP Hub
+            </button>
             <Link href="/profile" className="lumo-pill-dark">
               {user ? user.profile.display_name : "Profile"}
             </Link>
@@ -150,6 +159,12 @@ export default function LandingPage() {
           ? React.createElement(BrowserAgentPanel, {
               modelSlug: selectedModel,
               onClose: () => setShowBrowserAgent(false),
+            })
+          : null}
+
+        {showMcpHub
+          ? React.createElement(McpHubPanel, {
+              onClose: () => setShowMcpHub(false),
             })
           : null}
 

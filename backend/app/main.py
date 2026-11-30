@@ -56,6 +56,7 @@ from backend.app.api.routers import (
 from backend.app.api.v1 import research as deep_research_v1
 from backend.app.api.v1 import council as council_v1
 from backend.app.api.v1 import scheduler as scheduler_v1
+from backend.app.api.v1 import browser as browser_v1
 from backend.app.ai.scheduler import background_scheduler
 
 logger = logging.getLogger("lumo.main")
@@ -248,6 +249,7 @@ def create_lumo_app() -> FastAPI:
     app.include_router(deep_research_v1.router, prefix="/api/v1")
     app.include_router(council_v1.router, prefix="/api/v1")
     app.include_router(scheduler_v1.router, prefix="/api/v1")
+    app.include_router(browser_v1.router, prefix="/api/v1")
 
     @app.get("/", tags=["Discovery"])
     async def root_discovery() -> dict:

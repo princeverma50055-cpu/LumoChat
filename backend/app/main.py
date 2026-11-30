@@ -55,6 +55,8 @@ from backend.app.api.routers import (
 )
 from backend.app.api.v1 import research as deep_research_v1
 from backend.app.api.v1 import council as council_v1
+from backend.app.api.v1 import scheduler as scheduler_v1
+from backend.app.ai.scheduler import background_scheduler
 
 logger = logging.getLogger("lumo.main")
 logging.basicConfig(
@@ -122,7 +124,12 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         except Exception as exc:
             logger.warning(f"Startup auto-seed deferred: {exc}")
 
+    background_scheduler.start()
+
     yield
+
+    logger.info("Stopping LUMO Background Agent Scheduler...")
+    await background_scheduler.stop()
 
     logger.info("Shutting down LUMO database connection pool...")
     await engine.dispose()
@@ -240,6 +247,7 @@ def create_lumo_app() -> FastAPI:
     app.include_router(research.router)
     app.include_router(deep_research_v1.router, prefix="/api/v1")
     app.include_router(council_v1.router, prefix="/api/v1")
+    app.include_router(scheduler_v1.router, prefix="/api/v1")
 
     @app.get("/", tags=["Discovery"])
     async def root_discovery() -> dict:

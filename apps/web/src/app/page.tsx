@@ -10,6 +10,7 @@ import { CouncilPanel } from "@/components/chat/CouncilPanel";
 import { SchedulerPanel } from "@/components/chat/SchedulerPanel";
 import { BrowserAgentPanel } from "@/components/chat/BrowserAgentPanel";
 import { McpHubPanel } from "@/components/chat/McpHubPanel";
+import { MemoryManagerPanel } from "@/components/chat/MemoryManagerPanel";
 
 const PROMPTS = [
   "25% of 480 + (256 * 16) kitna hota hai?",
@@ -30,6 +31,7 @@ export default function LandingPage() {
   const [showScheduler, setShowScheduler] = useState(false);
   const [showBrowserAgent, setShowBrowserAgent] = useState(false);
   const [showMcpHub, setShowMcpHub] = useState(false);
+  const [showMemory, setShowMemory] = useState(false);
   const [recentChats, setRecentChats] = useState([
     { id: "conv-1", title: "LUMO Architecture & Self-Hosted Setup", updatedAt: "Recent" },
   ]);
@@ -122,6 +124,13 @@ export default function LandingPage() {
             >
               🔌 MCP Hub
             </button>
+            <button
+              type="button"
+              onClick={() => setShowMemory((prev) => !prev)}
+              className={showMemory ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🧠 Memory
+            </button>
             <Link href="/profile" className="lumo-pill-dark">
               {user ? user.profile.display_name : "Profile"}
             </Link>
@@ -165,6 +174,13 @@ export default function LandingPage() {
         {showMcpHub
           ? React.createElement(McpHubPanel, {
               onClose: () => setShowMcpHub(false),
+            })
+          : null}
+
+        {showMemory
+          ? React.createElement(MemoryManagerPanel, {
+              userId: user?.id || "default",
+              onClose: () => setShowMemory(false),
             })
           : null}
 

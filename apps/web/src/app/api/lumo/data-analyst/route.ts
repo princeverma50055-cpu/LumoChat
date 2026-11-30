@@ -73,4 +73,111 @@ export async function POST(req: NextRequest) {
   try {
     if (action === "sample") {
       const uid = encodeURIComponent(String(body?.user_id || "default"));
-      const upstream =
+      const upstream = await fetch(coreBackend + "/api/v1/data-analyst/sample?user_id=" + uid, {
+        method: "POST",
+        headers: buildForwardHeaders(req),
+        signal: req.signal,
+      });
+      const data = await upstream.json().catch(() => ({}));
+      return NextResponse.json(data, { status: upstream.status });
+    }
+
+    if (action === "clean" && datasetId) {
+      const upstream = await fetch(
+        coreBackend + "/api/v1/data-analyst/datasets/" + encodeURIComponent(datasetId) + "/clean",
+        {
+          method: "POST",
+          headers: buildForwardHeaders(req),
+          body: JSON.stringify({ operations: body?.operations || ["drop_duplicates", "trim_whitespace"] }),
+          signal: req.signal,
+        }
+      );
+      const data = await upstream.json().catch(() => ({}));
+      return NextResponse.json(data, { status: upstream.status });
+    }
+
+    if (action === "run_python" && datasetId) {
+      const upstream = await fetch(
+        coreBackend + "/api/v1/data-analyst/datasets/" + encodeURIComponent(datasetId) + "/run-python",
+        {
+          method: "POST",
+          headers: buildForwardHeaders(req),
+          body: JSON.stringify({ code: String(body?.code || "") }),
+          signal: req.signal,
+        }
+      );
+      const data = await upstream.json().catch(() => ({}));
+      return NextResponse.json(data, { status: upstream.status });
+    }
+
+    if (action === "ask" && datasetId) {
+      const upstream = await fetch(
+        coreBackend + "/api/v1/data-analyst/datasets/" + encodeURIComponent(datasetId) + "/ask/stream",
+        {
+          method: "POST",
+          headers: buildForwardHeaders(req, "text/event-stream"),
+          body: JSON.stringify({
+            question: String(body?.question || "").slice(0, 4000),
+            model_slug: String(body?.model_slug || "lumo-pro-ultra"),
+          }),
+          signal: req.signal,
+        }
+      );
+      if (upstream.ok && upstream.body) {
+        return new Response(upstream.body, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            Connection: "keep-alive",
+          },
+        });
+      }
+      const errData = await upstream.json().catch(() => ({}));
+      return NextResponse.json(errData, { status: upstream.status });
+    }
+
+    const upstream = await fetch(coreBackend + "/api/v1/data-analyst/ingest", {
+      method: "POST",
+      headers: buildForwardHeaders(req),
+      body: JSON.stringify({
+        user_id: body?.user_id || "default",
+        name: body?.name || "uploaded.csv",
+        source_format: body?.source_format || "csv",
+        content: body?.content || "",
+      }),
+      signal: req.signal,
+    });
+    const data = await upstream.json().catch(() => ({}));
+    return NextResponse.json(data, { status: upstream.status });
+  } catch (err) {
+    return NextResponse.json(
+      { detail: "Data Analyst request failed: " + ((err as Error)?.message || "network error") },
+      { status: 503 }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  const coreBackend = resolveCoreBackendUrl();
+  if (!coreBackend) {
+    return NextResponse.json({ detail: "INTERNAL_API_URL is not configured." }, { status: 503 });
+  }
+  const datasetId = req.nextUrl.searchParams.get("dataset_id") || "";
+  if (!datasetId) {
+    return NextResponse.json({ detail: "dataset_id is required." }, { status: 422 });
+  }
+  try {
+    const upstream = await fetch(
+      coreBackend + "/api/v1/data-analyst/datasets/" + encodeURIComponent(datasetId),
+      { method: "DELETE", headers: buildForwardHeaders(req), signal: req.signal }
+    );
+    const data = await upstream.json().catch(() => ({}));
+    return NextResponse.json(data, { status: upstream.status });
+  } catch (err) {
+    return NextResponse.json(
+      { detail: "Delete failed: " + ((err as Error)?.message || "network error") },
+      { status: 503 }
+    );
+  }
+}

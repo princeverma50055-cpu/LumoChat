@@ -111,7 +111,7 @@ export const EvalArenaPanel: React.FC<EvalArenaPanelProps> = ({ onClose, onToast
   } | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const abortRef = useRef<AbortController null |>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -347,7 +347,7 @@ export const EvalArenaPanel: React.FC<EvalArenaPanelProps> = ({ onClose, onToast
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <div>
           <div style={{ fontWeight: 800, fontSize: 16, color: "#F97316" }}>
-            🏆 LUMO Model Benchmark & Prompt Eval Arena
+            🏆 LUMO Model Benchmark &amp; Prompt Eval Arena
           </div>
           <div style={{ fontSize: 12, color: "#94A3B8" }}>
             Parallel side-by-side LLM race · Blind ELO voting · Automated multi-metric rubric assertions

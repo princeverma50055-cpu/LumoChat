@@ -7,6 +7,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useSystemHealth } from "@/hooks/useSystemHealth";
 import { DeepResearchPanel } from "@/components/chat/DeepResearchPanel";
 import { CouncilPanel } from "@/components/chat/CouncilPanel";
+import { SchedulerPanel } from "@/components/chat/SchedulerPanel";
 
 const PROMPTS = [
   "25% of 480 + (256 * 16) kitna hota hai?",
@@ -24,6 +25,7 @@ export default function LandingPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [showDeepResearch, setShowDeepResearch] = useState(false);
   const [showCouncil, setShowCouncil] = useState(false);
+  const [showScheduler, setShowScheduler] = useState(false);
   const [recentChats, setRecentChats] = useState([
     { id: "conv-1", title: "LUMO Architecture & Self-Hosted Setup", updatedAt: "Recent" },
   ]);
@@ -95,6 +97,13 @@ export default function LandingPage() {
             >
               ⚖️ AI Council
             </button>
+            <button
+              type="button"
+              onClick={() => setShowScheduler((prev) => !prev)}
+              className={showScheduler ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              ⏰ Auto Agents
+            </button>
             <Link href="/profile" className="lumo-pill-dark">
               {user ? user.profile.display_name : "Profile"}
             </Link>
@@ -118,6 +127,13 @@ export default function LandingPage() {
           ? React.createElement(CouncilPanel, {
               modelSlug: selectedModel,
               onClose: () => setShowCouncil(false),
+            })
+          : null}
+
+        {showScheduler
+          ? React.createElement(SchedulerPanel, {
+              modelSlug: selectedModel,
+              onClose: () => setShowScheduler(false),
             })
           : null}
 

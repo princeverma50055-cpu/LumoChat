@@ -6,6 +6,7 @@ import { LUMO_BRAND, LUMO_MODULES, LUMO_OFFICIAL_MODELS } from "@lumo/types";
 import { useAuth } from "@/context/AuthContext";
 import { useSystemHealth } from "@/hooks/useSystemHealth";
 import { DeepResearchPanel } from "@/components/chat/DeepResearchPanel";
+import { CouncilPanel } from "@/components/chat/CouncilPanel";
 
 const PROMPTS = [
   "25% of 480 + (256 * 16) kitna hota hai?",
@@ -22,6 +23,7 @@ export default function LandingPage() {
   const [thinkingMode, setThinkingMode] = useState("fast");
   const [searchQuery, setSearchQuery] = useState("");
   const [showDeepResearch, setShowDeepResearch] = useState(false);
+  const [showCouncil, setShowCouncil] = useState(false);
   const [recentChats, setRecentChats] = useState([
     { id: "conv-1", title: "LUMO Architecture & Self-Hosted Setup", updatedAt: "Recent" },
   ]);
@@ -86,6 +88,13 @@ export default function LandingPage() {
             >
               🔬 Deep Research
             </button>
+            <button
+              type="button"
+              onClick={() => setShowCouncil((prev) => !prev)}
+              className={showCouncil ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              ⚖️ AI Council
+            </button>
             <Link href="/profile" className="lumo-pill-dark">
               {user ? user.profile.display_name : "Profile"}
             </Link>
@@ -102,6 +111,13 @@ export default function LandingPage() {
           ? React.createElement(DeepResearchPanel, {
               modelSlug: selectedModel,
               onClose: () => setShowDeepResearch(false),
+            })
+          : null}
+
+        {showCouncil
+          ? React.createElement(CouncilPanel, {
+              modelSlug: selectedModel,
+              onClose: () => setShowCouncil(false),
             })
           : null}
 

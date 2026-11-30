@@ -59,6 +59,20 @@ from backend.app.api.v1 import scheduler as scheduler_v1
 from backend.app.api.v1 import browser as browser_v1
 from backend.app.api.v1 import mcp as mcp_v1
 from backend.app.api.v1 import memory as memory_v1
+from backend.app.api.v1 import workspaces as workspaces_v1
+from backend.app.api.v1 import branches as branches_v1
+from backend.app.api.v1 import context as context_v1
+from backend.app.api.v1 import workflows as workflows_v1
+from backend.app.api.v1 import artifacts as artifacts_v1
+from backend.app.api.v1 import repo_analyzer as repo_analyzer_v1
+from backend.app.api.v1 import voice as voice_v1
+from backend.app.api.v1 import vision_debug as vision_debug_v1
+from backend.app.api.v1 import data_analyst as data_analyst_v1
+from backend.app.api.v1 import router as hybrid_router_v1
+from backend.app.api.v1 import hallucination as hallucination_v1
+from backend.app.api.v1 import eval_arena as eval_arena_v1
+from backend.app.api.v1 import firewall as firewall_v1
+from backend.app.api.v1 import model_hub as model_hub_v1
 from backend.app.ai.scheduler import background_scheduler
 
 logger = logging.getLogger("lumo.main")
@@ -252,6 +266,20 @@ def create_lumo_app() -> FastAPI:
     app.include_router(browser_v1.router, prefix="/api/v1")
     app.include_router(mcp_v1.router, prefix="/api/v1")
     app.include_router(memory_v1.router, prefix="/api/v1")
+    app.include_router(workspaces_v1.router, prefix="/api/v1")
+    app.include_router(branches_v1.router, prefix="/api/v1")
+    app.include_router(context_v1.router, prefix="/api/v1")
+    app.include_router(workflows_v1.router, prefix="/api/v1")
+    app.include_router(artifacts_v1.router, prefix="/api/v1")
+    app.include_router(repo_analyzer_v1.router, prefix="/api/v1")
+    app.include_router(voice_v1.router, prefix="/api/v1")
+    app.include_router(vision_debug_v1.router, prefix="/api/v1")
+    app.include_router(data_analyst_v1.router, prefix="/api/v1")
+    app.include_router(hybrid_router_v1.router, prefix="/api/v1")
+    app.include_router(hallucination_v1.router, prefix="/api/v1")
+    app.include_router(eval_arena_v1.router, prefix="/api/v1")
+    app.include_router(firewall_v1.router, prefix="/api/v1")
+    app.include_router(model_hub_v1.router, prefix="/api/v1")
 
     @app.get("/", tags=["Discovery"])
     async def root_discovery() -> dict:

@@ -11,6 +11,20 @@ import { SchedulerPanel } from "@/components/chat/SchedulerPanel";
 import { BrowserAgentPanel } from "@/components/chat/BrowserAgentPanel";
 import { McpHubPanel } from "@/components/chat/McpHubPanel";
 import { MemoryManagerPanel } from "@/components/chat/MemoryManagerPanel";
+import { WorkspacesPanel } from "@/components/chat/WorkspacesPanel";
+import { ChatBranchingPanel } from "@/components/chat/ChatBranchingPanel";
+import { ContextCompressionPanel } from "@/components/chat/ContextCompressionPanel";
+import { SlashWorkflowsPanel } from "@/components/chat/SlashWorkflowsPanel";
+import { ArtifactsCanvasPanel } from "@/components/chat/ArtifactsCanvasPanel";
+import { RepoAnalyzerPanel } from "@/components/chat/RepoAnalyzerPanel";
+import { VoiceModePanel } from "@/components/chat/VoiceModePanel";
+import { VisionDebuggerPanel } from "@/components/chat/VisionDebuggerPanel";
+import { DataAnalystPanel } from "@/components/chat/DataAnalystPanel";
+import { HybridRouterPanel } from "@/components/chat/HybridRouterPanel";
+import { HallucinationCheckerPanel } from "@/components/chat/HallucinationCheckerPanel";
+import { EvalArenaPanel } from "@/components/chat/EvalArenaPanel";
+import { PromptFirewallPanel } from "@/components/chat/PromptFirewallPanel";
+import { ModelHubPanel } from "@/components/chat/ModelHubPanel";
 
 const PROMPTS = [
   "25% of 480 + (256 * 16) kitna hota hai?",
@@ -32,6 +46,20 @@ export default function LandingPage() {
   const [showBrowserAgent, setShowBrowserAgent] = useState(false);
   const [showMcpHub, setShowMcpHub] = useState(false);
   const [showMemory, setShowMemory] = useState(false);
+  const [showWorkspaces, setShowWorkspaces] = useState(false);
+  const [showBranching, setShowBranching] = useState(false);
+  const [showContext, setShowContext] = useState(false);
+  const [showWorkflows, setShowWorkflows] = useState(false);
+  const [showCanvas, setShowCanvas] = useState(false);
+  const [showRepoAnalyzer, setShowRepoAnalyzer] = useState(false);
+  const [showVoiceMode, setShowVoiceMode] = useState(false);
+  const [showVisionDebug, setShowVisionDebug] = useState(false);
+  const [showDataAnalyst, setShowDataAnalyst] = useState(false);
+  const [showHybridRouter, setShowHybridRouter] = useState(false);
+  const [showHallucination, setShowHallucination] = useState(false);
+  const [showEvalArena, setShowEvalArena] = useState(false);
+  const [showFirewall, setShowFirewall] = useState(false);
+  const [showModelHub, setShowModelHub] = useState(false);
   const [recentChats, setRecentChats] = useState([
     { id: "conv-1", title: "LUMO Architecture & Self-Hosted Setup", updatedAt: "Recent" },
   ]);
@@ -86,7 +114,7 @@ export default function LandingPage() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Link href="/chat" className="lumo-btn-orange">
+            <Link className="lumo-btn-orange" href="/chat">
               ＋ New Chat
             </Link>
             <button
@@ -131,13 +159,111 @@ export default function LandingPage() {
             >
               🧠 Memory
             </button>
-            <Link href="/profile" className="lumo-pill-dark">
+            <button
+              type="button"
+              onClick={() => setShowWorkspaces((prev) => !prev)}
+              className={showWorkspaces ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              📁 Workspaces
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBranching((prev) => !prev)}
+              className={showBranching ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🌳 Branch Tree
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowContext((prev) => !prev)}
+              className={showContext ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🗜️ Context
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowWorkflows((prev) => !prev)}
+              className={showWorkflows ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              ⚡ /Workflows
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCanvas((prev) => !prev)}
+              className={showCanvas ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🎨 Live Canvas
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRepoAnalyzer((prev) => !prev)}
+              className={showRepoAnalyzer ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🔍 Repo Analyzer
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowVoiceMode((prev) => !prev)}
+              className={showVoiceMode ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🎙️ Voice Mode
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowVisionDebug((prev) => !prev)}
+              className={showVisionDebug ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              👁️ Vision Debug
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDataAnalyst((prev) => !prev)}
+              className={showDataAnalyst ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              📊 Data Analyst
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowHybridRouter((prev) => !prev)}
+              className={showHybridRouter ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🧭 Auto-Router
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowHallucination((prev) => !prev)}
+              className={showHallucination ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🛡️ Fact Check
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowEvalArena((prev) => !prev)}
+              className={showEvalArena ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🏆 Eval Arena
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFirewall((prev) => !prev)}
+              className={showFirewall ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🔐 PII Firewall
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowModelHub((prev) => !prev)}
+              className={showModelHub ? "lumo-btn-orange" : "lumo-pill-dark"}
+            >
+              🚀 Model Hub
+            </button>
+            <Link className="lumo-pill-dark" href="/profile">
               {user ? user.profile.display_name : "Profile"}
             </Link>
-            <Link href="/settings" className="lumo-pill-dark">
+            <Link className="lumo-pill-dark" href="/settings">
               ⚙️ Settings
             </Link>
-            <Link href="/terms" className="lumo-pill-dark">
+            <Link className="lumo-pill-dark" href="/terms">
               ❓ Help
             </Link>
           </div>
@@ -181,6 +307,109 @@ export default function LandingPage() {
           ? React.createElement(MemoryManagerPanel, {
               userId: user?.id || "default",
               onClose: () => setShowMemory(false),
+            })
+          : null}
+
+        {showWorkspaces
+          ? React.createElement(WorkspacesPanel, {
+              userId: user?.id || "default",
+              modelSlug: selectedModel,
+              onClose: () => setShowWorkspaces(false),
+            })
+          : null}
+
+        {showBranching
+          ? React.createElement(ChatBranchingPanel, {
+              userId: user?.id || "default",
+              modelSlug: selectedModel,
+              onClose: () => setShowBranching(false),
+            })
+          : null}
+
+        {showContext
+          ? React.createElement(ContextCompressionPanel, {
+              modelSlug: selectedModel,
+              onClose: () => setShowContext(false),
+            })
+          : null}
+
+        {showWorkflows
+          ? React.createElement(SlashWorkflowsPanel, {
+              modelSlug: selectedModel,
+              onClose: () => setShowWorkflows(false),
+            })
+          : null}
+
+        {showCanvas
+          ? React.createElement(ArtifactsCanvasPanel, {
+              userId: user?.id || "default",
+              modelSlug: selectedModel,
+              onClose: () => setShowCanvas(false),
+            })
+          : null}
+
+        {showRepoAnalyzer
+          ? React.createElement(RepoAnalyzerPanel, {
+              modelSlug: selectedModel,
+              onClose: () => setShowRepoAnalyzer(false),
+            })
+          : null}
+
+        {showVoiceMode
+          ? React.createElement(VoiceModePanel, {
+              modelSlug: selectedModel,
+              onClose: () => setShowVoiceMode(false),
+            })
+          : null}
+
+        {showVisionDebug
+          ? React.createElement(VisionDebuggerPanel, {
+              modelSlug: selectedModel,
+              onClose: () => setShowVisionDebug(false),
+            })
+          : null}
+
+        {showDataAnalyst
+          ? React.createElement(DataAnalystPanel, {
+              userId: user?.id || "default",
+              modelSlug: selectedModel,
+              onClose: () => setShowDataAnalyst(false),
+            })
+          : null}
+
+        {showHybridRouter
+          ? React.createElement(HybridRouterPanel, {
+              onSelectModel: (slug: string) => {
+                const found = LUMO_OFFICIAL_MODELS.find((m) => m.id === slug);
+                if (found) selectModel(found.id, found.allowedThinkingModes);
+              },
+              onClose: () => setShowHybridRouter(false),
+            })
+          : null}
+
+        {showHallucination
+          ? React.createElement(HallucinationCheckerPanel, {
+              modelSlug: selectedModel,
+              onClose: () => setShowHallucination(false),
+            })
+          : null}
+
+        {showEvalArena
+          ? React.createElement(EvalArenaPanel, {
+              onClose: () => setShowEvalArena(false),
+            })
+          : null}
+
+        {showFirewall
+          ? React.createElement(PromptFirewallPanel, {
+              modelSlug: selectedModel,
+              onClose: () => setShowFirewall(false),
+            })
+          : null}
+
+        {showModelHub
+          ? React.createElement(ModelHubPanel, {
+              onClose: () => setShowModelHub(false),
             })
           : null}
 

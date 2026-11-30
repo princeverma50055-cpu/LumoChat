@@ -73,6 +73,7 @@ from backend.app.api.v1 import hallucination as hallucination_v1
 from backend.app.api.v1 import eval_arena as eval_arena_v1
 from backend.app.api.v1 import firewall as firewall_v1
 from backend.app.api.v1 import model_hub as model_hub_v1
+from backend.app.api.v1 import chat_pipeline as chat_pipeline_v1
 from backend.app.ai.scheduler import background_scheduler
 
 logger = logging.getLogger("lumo.main")
@@ -280,6 +281,7 @@ def create_lumo_app() -> FastAPI:
     app.include_router(eval_arena_v1.router, prefix="/api/v1")
     app.include_router(firewall_v1.router, prefix="/api/v1")
     app.include_router(model_hub_v1.router, prefix="/api/v1")
+    app.include_router(chat_pipeline_v1.router, prefix="/api/v1")
 
     @app.get("/", tags=["Discovery"])
     async def root_discovery() -> dict:

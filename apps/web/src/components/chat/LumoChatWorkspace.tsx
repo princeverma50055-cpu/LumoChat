@@ -38,6 +38,8 @@ TYPES & CONSTANTS
 ============================================================================ */
 ​type VoiceTypingStage = "idle" | "recording" | "preview";
 type VoiceOrbState = "idle" | "listening" | "processing" | "speaking" | "paused" | "error";
+type LivePipelinePhase = "idle" | "firewall" | "memory" | "routing" | "generating";
+type ThinkingVisualTheme = "default" | "research" | "canvas" | "council" | "shield" | "data";
 ​type StudioToolId =
 | "deep_research"
 | "council"
@@ -78,6 +80,7 @@ toolId: StudioToolId;
 icon: string;
 label: string;
 reason: string;
+visualTheme: ThinkingVisualTheme;
 autoWebSearch?: boolean;
 isComparisonOrPoll?: boolean;
 }
@@ -207,6 +210,175 @@ svg: "svg", mermaid: "mmd",
 ​const CANVAS_PREVIEWABLE_LANGS = new Set(["html", "svg", "mermaid", "jsx", "tsx"]);
 const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
 ​/* ============================================================================
+ADVANCED HARDWARE-ACCELERATED ANIMATION STYLESHEET
+============================================================================ */
+​const LUMO_ANIMATION_CSS = `
+@keyframes lumoAuroraSweep {
+0% { background-position: 0% 50%; }
+50% { background-position: 100% 50%; }
+100% { background-position: 0% 50%; }
+}
+@keyframes lumoMsgInUp {
+0% { opacity: 0; transform: translateY(14px) scale(0.988); }
+100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes lumoMsgInRight {
+0% { opacity: 0; transform: translate3d(14px, 10px, 0) scale(0.96); }
+100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes lumoChipPop {
+0% { opacity: 0; transform: scale(0.84) translateY(5px); }
+70% { opacity: 1; transform: scale(1.03) translateY(-1px); }
+100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes lumoPopUp {
+0% { opacity: 0; transform: translateY(10px) scale(0.97); }
+100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes lumoSlideInLeft {
+0% { opacity: 0; transform: translateX(-28px); }
+100% { opacity: 1; transform: translateX(0); }
+}
+@keyframes lumoSlideInRight {
+0% { opacity: 0; transform: translateX(28px); }
+100% { opacity: 1; transform: translateX(0); }
+}
+@keyframes lumoModalIn {
+0% { opacity: 0; transform: scale(0.95) translateY(12px); }
+100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes lumoToastSlide {
+0% { opacity: 0; transform: translateY(-14px) scale(0.95); }
+100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes lumoFloatSpark {
+0%, 100% { transform: translateY(0px) rotate(0deg); box-shadow: 0 8px 26px rgba(59, 130, 246, 0.35); }
+50% { transform: translateY(-5px) rotate(3deg); box-shadow: 0 14px 34px rgba(59, 130, 246, 0.55); }
+}
+@keyframes lumoOrbitCW {
+from { transform: rotate(0deg); }
+to { transform: rotate(360deg); }
+}
+@keyframes lumoOrbitCCW {
+from { transform: rotate(360deg); }
+to { transform: rotate(0deg); }
+}
+@keyframes lumoShimmerBeam {
+0% { transform: translateX(-120%); }
+100% { transform: translateX(220%); }
+}
+@keyframes lumoDotWave {
+0%, 80%, 100% { transform: translateY(0px) scale(0.85); opacity: 0.45; }
+40% { transform: translateY(-5px) scale(1.15); opacity: 1; }
+}
+@keyframes lumoStreamCaret {
+0%, 100% { opacity: 1; transform: scaleY(1); }
+50% { opacity: 0.25; transform: scaleY(0.82); }
+}
+@keyframes lumoSonarRipple {
+0% { transform: scale(0.9); opacity: 0.7; }
+100% { transform: scale(1.85); opacity: 0; }
+}
+@keyframes lumoShieldScan {
+0% { transform: translateY(-100%); opacity: 0.3; }
+50% { opacity: 1; }
+100% { transform: translateY(180%); opacity: 0.2; }
+}
+@keyframes lumoBarEqualizer {
+0%, 100% { transform: scaleY(0.35); }
+50% { transform: scaleY(1); }
+}
+​.lumo-anim-msg-user {
+animation: lumoMsgInRight 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.lumo-anim-msg-ai {
+animation: lumoMsgInUp 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.lumo-anim-chip {
+animation: lumoChipPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.lumo-anim-popup {
+animation: lumoPopUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.lumo-anim-slide-left {
+animation: lumoSlideInLeft 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.lumo-anim-slide-right {
+animation: lumoSlideInRight 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.lumo-anim-modal {
+animation: lumoModalIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.lumo-anim-toast {
+animation: lumoToastSlide 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.lumo-anim-spark {
+animation: lumoFloatSpark 3.4s ease-in-out infinite;
+}
+.lumo-anim-aurora-bar {
+background: linear-gradient(90deg, #2563eb, #38bdf8, #a855f7, #f97316, #2563eb);
+background-size: 260% 100%;
+animation: lumoAuroraSweep 2.2s linear infinite;
+}
+.lumo-btn-interactive {
+transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.lumo-btn-interactive:hover {
+transform: translateY(-1px);
+border-color: rgba(96, 165, 250, 0.45) !important;
+}
+.lumo-btn-interactive:active {
+transform: scale(0.96);
+}
+.lumo-composer-shell {
+transition: border-color 0.22s ease, box-shadow 0.24s ease, transform 0.2s ease;
+}
+.lumo-composer-shell:focus-within {
+border-color: rgba(59, 130, 246, 0.55) !important;
+box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14), 0 12px 32px rgba(0, 0, 0, 0.28) !important;
+}
+.lumo-shimmer-card {
+position: relative;
+overflow: hidden;
+}
+.lumo-shimmer-card::after {
+content: "";
+position: absolute;
+inset: 0;
+width: 45%;
+background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.09), transparent);
+animation: lumoShimmerBeam 1.9s ease-in-out infinite;
+pointer-events: none;
+}
+.lumo-stream-caret {
+display: inline-block;
+width: 8px;
+height: 16px;
+margin-left: 4px;
+vertical-align: text-bottom;
+border-radius: 3px;
+background: linear-gradient(180deg, #60a5fa, #3b82f6);
+box-shadow: 0 0 10px rgba(59, 130, 246, 0.7);
+animation: lumoStreamCaret 0.9s ease-in-out infinite;
+}
+​@media (prefers-reduced-motion: reduce) {
+.lumo-anim-msg-user,
+.lumo-anim-msg-ai,
+.lumo-anim-chip,
+.lumo-anim-popup,
+.lumo-anim-slide-left,
+.lumo-anim-slide-right,
+.lumo-anim-modal,
+.lumo-anim-toast,
+.lumo-anim-spark,
+.lumo-anim-aurora-bar,
+.lumo-shimmer-card::after,
+.lumo-stream-caret {
+animation: none !important;
+}
+}
+`;
+​/* ============================================================================
 SMART IN-CHAT INTELLIGENCE HELPERS (AUTO-FEATURE, POLLS & FOLLOW-UP CHIPS)
 ============================================================================ */
 ​const COMPARISON_RE =
@@ -226,6 +398,7 @@ toolId: "vision_debug",
 icon: "👁️",
 label: "Vision Debug",
 reason: "Screenshot/image attached — multimodal error & UI analysis active",
+visualTheme: "canvas",
 };
 }
 if (hasDataFile) {
@@ -234,6 +407,7 @@ toolId: "data_analyst",
 icon: "📊",
 label: "Data Analyst",
 reason: "Dataset attached — charts, profiling & Python sandbox ready",
+visualTheme: "data",
 };
 }
 if (!clean) return null;
@@ -243,6 +417,7 @@ toolId: "workflows",
 icon: "⚡",
 label: "/Slash Workflow",
 reason: "Slash command pipeline detected",
+visualTheme: "default",
 };
 }
 if (/https?://(?:www.)?github.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/i.test(clean)) {
@@ -251,6 +426,7 @@ toolId: "repo_analyzer",
 icon: "🔍",
 label: "Repo Analyzer",
 reason: "GitHub repository URL detected",
+visualTheme: "research",
 };
 }
 if (COMPARISON_RE.test(clean)) {
@@ -259,6 +435,7 @@ toolId: "council",
 icon: "⚖️",
 label: "Compare & Poll",
 reason: "Comparison / choice question — interactive poll & AI Council ready",
+visualTheme: "council",
 isComparisonOrPoll: true,
 };
 }
@@ -272,6 +449,7 @@ toolId: "canvas",
 icon: "🎨",
 label: "Canvas",
 reason: "Interactive UI / visual build detected",
+visualTheme: "canvas",
 };
 }
 if (
@@ -284,6 +462,7 @@ toolId: "deep_research",
 icon: "🔬",
 label: "Deep Research",
 reason: "Live web research & citation mode auto-enabled",
+visualTheme: "research",
 autoWebSearch: true,
 };
 }
@@ -293,6 +472,7 @@ toolId: "data_analyst",
 icon: "📊",
 label: "Data Analyst",
 reason: "Data analytics & charting intent detected",
+visualTheme: "data",
 };
 }
 if (/https?://[^\s]+/i.test(clean)) {
@@ -301,6 +481,7 @@ toolId: "browser_agent",
 icon: "🌐",
 label: "Browser Agent",
 reason: "External URL detected — live browser fetch ready",
+visualTheme: "research",
 autoWebSearch: true,
 };
 }
@@ -310,6 +491,7 @@ toolId: "scheduler",
 icon: "⏰",
 label: "Auto Agent",
 reason: "Recurring scheduled automation detected",
+visualTheme: "default",
 };
 }
 if (/\b(vram|rtx\s*4090|a100|h100|vllm|llama.cpp|ollama|quantization|self-?host model)\b/i.test(clean)) {
@@ -318,6 +500,7 @@ toolId: "model_hub",
 icon: "🚀",
 label: "Model Hub",
 reason: "Self-hosted GPU & VRAM planning detected",
+visualTheme: "data",
 };
 }
 return null;
@@ -340,8 +523,7 @@ const rawTitle = (match[1] || "").replace(/[*`#]+/g, "").trim();
 const key = rawTitle.toLowerCase().slice(0, 32);
 if (rawTitle.length < 3 || seen.has(key)) continue;
 seen.add(key);
-​// Grab a brief snippet from the same or next line for context
-const afterIdx = match.index + match[0].length;
+​const afterIdx = match.index + match[0].length;
 const snippet = reply
 .slice(afterIdx, afterIdx + 140)
 .split("\n")
@@ -359,8 +541,7 @@ recommended: isRec,
 });
 if (extracted.length >= 4) break;
 }
-​// Fallback for direct "X vs Y" or "X ya Y" user queries when reply didn't use Option 1/2 headings
-if (extracted.length < 2 && isChoicePrompt) {
+​if (extracted.length < 2 && isChoicePrompt) {
 const vsMatch = combinedPrompt.match(
 /([A-Za-z0-9 .+#-]{2,36})\s+(?:vs.?|versus|ya|or)\s+([A-Za-z0-9 .+#-]{2,36})/i
 );
@@ -374,13 +555,19 @@ options: [
 id: "opt-a",
 title: Option A: ${left},
 detail: Proceed with ${left} & generate full action plan,
-recommended: new RegExp(\\b${left.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b.{0,40}(?:best|better|recommended|sahi), "i").test(reply),
+recommended: new RegExp(
+\\b${left.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b.{0,40}(?:best|better|recommended|sahi),
+"i"
+).test(reply),
 },
 {
 id: "opt-b",
 title: Option B: ${right},
 detail: Proceed with ${right} & generate full action plan,
-recommended: new RegExp(\\b${right.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b.{0,40}(?:best|better|recommended|sahi), "i").test(reply),
+recommended: new RegExp(
+\\b${right.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b.{0,40}(?:best|better|recommended|sahi),
+"i"
+).test(reply),
 },
 {
 id: "opt-hybrid",
@@ -504,6 +691,183 @@ toolId: detectedIntent.toolId,
 ​return actions.slice(0, 4);
 }
 ​/* ============================================================================
+SUB-COMPONENT: STAGE-AWARE NEURAL THINKING & PIPELINE ANIMATION CARD
+============================================================================ */
+​const NeuralThinkingVisualizer: React.FC<{
+phase: LivePipelinePhase;
+visualTheme: ThinkingVisualTheme;
+stageText: string;
+activeFeatureLabel?: string;
+}> = ({ phase, visualTheme, stageText, activeFeatureLabel }) => {
+const accent =
+visualTheme === "research"
+? "#38bdf8"
+: visualTheme === "canvas"
+? "#f97316"
+: visualTheme === "council"
+? "#a855f7"
+: visualTheme === "shield"
+? "#22c55e"
+: visualTheme === "data"
+? "#eab308"
+: "#3b82f6";
+​const steps: Array<{ id: LivePipelinePhase; icon: string; label: string }> = [
+{ id: "firewall", icon: "🔐", label: "Shield" },
+{ id: "memory", icon: "🧠", label: "Memory" },
+{ id: "routing", icon: "🧭", label: "Router" },
+{ id: "generating", icon: "✦", label: "Thinking" },
+];
+​const activeIdx = Math.max(
+0,
+steps.findIndex((s) => s.id === (phase === "idle" ? "generating" : phase))
+);
+​return (
+<div
+className="lumo-anim-msg-ai lumo-shimmer-card"
+style={{
+padding: "14px 16px",
+borderRadius: 18,
+background: "var(--lumo-bg-surface)",
+border: "1px solid var(--lumo-border-subtle)",
+display: "flex",
+flexDirection: "column",
+gap: 12,
+maxWidth: 520,
+}}
+>
+<div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+{/* Context-Aware Animated Emblem /}
+<div
+style={{
+position: "relative",
+width: 44,
+height: 44,
+flexShrink: 0,
+display: "flex",
+alignItems: "center",
+justifyContent: "center",
+}}
+>
+{visualTheme === "data" ? (
+/ Animated Equalizer Bars for Data Analyst / Model Hub /
+<div style={{ display: "flex", alignItems: "flex-end", gap: 3, height: 26 }}>
+{[0, 1, 2, 3, 4].map((b) => (
+<div
+key={b}
+style={{
+width: 4,
+height: "100%",
+borderRadius: 4,
+background: accent,
+transformOrigin: "bottom",
+animation: lumoBarEqualizer 0.9s ease-in-out ${b * 0.14}s infinite,
+}}
+/>
+))}
+</div>
+) : (
+/ Multi-Ring Counter-Rotating Orbital Core SVG */
+<svg width="44" height="44" viewBox="0 0 44 44">
+<circle
+cx="22"
+cy="22"
+r="19"
+fill="none"
+stroke={accent}
+strokeOpacity="0.28"
+strokeWidth="1.8"
+strokeDasharray="8 6"
+style={{ transformOrigin: "22px 22px", animation: "lumoOrbitCW 4.2s linear infinite" }}
+/>
+<circle
+cx="22"
+cy="22"
+r="13"
+fill="none"
+stroke={accent}
+strokeOpacity="0.65"
+strokeWidth="2"
+strokeDasharray="12 10"
+style={{ transformOrigin: "22px 22px", animation: "lumoOrbitCCW 2.6s linear infinite" }}
+/>
+<circle cx="22" cy="22" r="5" fill={accent} />
+</svg>
+)}
+</div>
+​<div style={{ flex: 1, minWidth: 0 }}>
+<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+<span style={{ fontSize: 13.5, fontWeight: 700, color: "var(--lumo-text-primary)" }}>
+{phase === "firewall"
+? "Securing prompt via PII Firewall"
+: phase === "memory"
+? "Recalling cross-chat memory"
+: phase === "routing"
+? "Selecting optimal LUMO tier"
+: "LUMO is thinking"}
+</span>
+<span style={{ display: "inline-flex", gap: 3, alignItems: "center" }}>
+{[0, 1, 2].map((d) => (
+<span
+key={d}
+style={{
+width: 4,
+height: 4,
+borderRadius: "50%",
+background: accent,
+animation: lumoDotWave 1.2s ease-in-out ${d * 0.18}s infinite,
+}}
+/>
+))}
+</span>
+</div>
+<div style={{ fontSize: 12, color: "var(--lumo-text-muted)", marginTop: 2 }}>
+{activeFeatureLabel ? ${activeFeatureLabel} ·  : ""}
+{stageText || "Synthesizing grounded response"}
+</div>
+</div>
+</div>
+​{/* Live 4-Stage Pipeline Progress Pills */}
+<div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+{steps.map((st, idx) => {
+const isDone = idx < activeIdx;
+const isActive = idx === activeIdx;
+return (
+<div
+key={st.id}
+style={{
+display: "inline-flex",
+alignItems: "center",
+gap: 4,
+padding: "3px 9px",
+borderRadius: 999,
+fontSize: 11,
+fontWeight: 600,
+background: isActive
+? "var(--lumo-primary-soft)"
+: isDone
+? "rgba(34, 197, 94, 0.12)"
+: "var(--lumo-bg-elevated)",
+color: isActive
+? accent
+: isDone
+? "#4ade80"
+: "var(--lumo-text-muted)",
+border: isActive
+? 1px solid ${accent}
+: "1px solid var(--lumo-border-subtle)",
+transition: "all 0.25s ease",
+}}
+>
+<span>{isDone ? "✓" : st.icon}</span>
+<span>{st.label}</span>
+</div>
+);
+})}
+</div>
+</div>
+);
+};
+​/* ============================================================================
 SUB-COMPONENT: INTERACTIVE IN-CHAT POLL / OPTION PICKER CARD
 ============================================================================ */
 ​const InteractivePollCard: React.FC<{
@@ -516,9 +880,10 @@ onOpenCouncil: () => void;
 const selectedOpt = poll.options.find((o) => o.id === selectedId) || null;
 ​return (
 <div
+className="lumo-anim-msg-ai"
 style={{
 marginTop: 12,
-padding: 12,
+padding: 13,
 borderRadius: 16,
 background: "var(--lumo-bg-surface)",
 border: "1px solid var(--lumo-border-subtle)",
@@ -534,6 +899,7 @@ gap: 8,
 <button
 type="button"
 onClick={onOpenCouncil}
+className="lumo-btn-interactive"
 style={{
 background: "none",
 border: "none",
@@ -547,14 +913,16 @@ cursor: "pointer",
 </button>
 </div>
 ​<div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-{poll.options.map((opt) => {
+{poll.options.map((opt, idx) => {
 const isPicked = selectedId === opt.id;
 return (
 <button
 key={opt.id}
 type="button"
 onClick={() => onSelect(opt)}
+className="lumo-btn-interactive lumo-anim-chip"
 style={{
+animationDelay: ${idx * 65}ms,
 textAlign: "left",
 padding: "9px 12px",
 borderRadius: 12,
@@ -567,7 +935,6 @@ cursor: "pointer",
 display: "flex",
 alignItems: "flex-start",
 gap: 10,
-transition: "all 0.16s ease",
 }}
 >
 <span
@@ -581,6 +948,7 @@ border: isPicked
 : "1.5px solid var(--lumo-text-muted)",
 flexShrink: 0,
 boxSizing: "border-box",
+transition: "border-width 0.18s cubic-bezier(0.22, 1, 0.36, 1)",
 }}
 />
 <div style={{ flex: 1 }}>
@@ -610,10 +978,11 @@ RECOMMENDED
 })}
 </div>
 ​{selectedOpt && (
-<div style={{ display: "flex", justifyContent: "flex-end", marginTop: 2 }}>
+<div className="lumo-anim-chip" style={{ display: "flex", justifyContent: "flex-end", marginTop: 2 }}>
 <button
 type="button"
 onClick={() => onProceed(selectedOpt)}
+className="lumo-btn-interactive"
 style={{
 background: "var(--lumo-primary)",
 color: "#ffffff",
@@ -623,6 +992,7 @@ padding: "7px 14px",
 fontSize: 12.5,
 fontWeight: 700,
 cursor: "pointer",
+boxShadow: "0 6px 18px var(--lumo-primary-glow)",
 }}
 >
 Proceed with {selectedOpt.title.slice(0, 28)} →
@@ -667,7 +1037,7 @@ onToast(Downloaded ${filename});
 };
 ​return (
 <div
-className="lumo-code-box"
+className="lumo-code-box lumo-anim-msg-ai"
 style={
 fullscreen
 ? { position: "fixed", inset: 14, zIndex: 160, display: "flex", flexDirection: "column" }
@@ -705,6 +1075,7 @@ padding: "3px 10px",
 fontSize: 12,
 fontWeight: 600,
 cursor: "pointer",
+transition: "background-color 0.2s ease",
 }}
 >
 {copied ? "✓ Copied" : "Copy"}
@@ -996,7 +1367,7 @@ return <div key={i}>{renderRichMarkdownBlock(blk)}</div>;
 });
 }
 ​/* ============================================================================
-MAIN COMPONENT: ULTRA-CLEAN NEXT-GEN LUMO CHAT WORKSPACE
+MAIN COMPONENT: ANIMATED NEXT-GEN LUMO CHAT WORKSPACE
 ============================================================================ */
 ​export const LumoChatWorkspace: React.FC<{
 conversationId?: string;
@@ -1042,6 +1413,9 @@ const [autoFeaturesEnabled, setAutoFeaturesEnabled] = useState(true);
 const [firewallEnabled, setFirewallEnabled] = useState(true);
 const [memoryEnabled, setMemoryEnabled] = useState(true);
 const [autoRouteEnabled, setAutoRouteEnabled] = useState(true);
+​// Live Pipeline Animation Phase & Visual Theme
+const [pipelinePhase, setPipelinePhase] = useState<LivePipelinePhase>("idle");
+const [activeVisualTheme, setActiveVisualTheme] = useState<ThinkingVisualTheme>("default");
 ​// Composer Smart Chips & Studio Drawer State
 const [pinnedToolChip, setPinnedToolChip] = useState<StudioToolId | null>(null);
 const [dismissedAutoKey, setDismissedAutoKey] = useState<string | null>(null);
@@ -1142,12 +1516,15 @@ setActiveStudioTool(toolId);
 }, []);
 ​// Attach latest auto-pipeline metadata onto the newest assistant message once it finishes
 useEffect(() => {
+if (!isStreaming && pipelinePhase === "generating") {
+setPipelinePhase("idle");
+}
 if (!latestTurnMeta || isStreaming || activeBranch.length === 0) return;
 const last = activeBranch[activeBranch.length - 1];
 if (last && last.role === "assistant" && !turnMetaMap[last.id]) {
 setTurnMetaMap((prev) => ({ ...prev, [last.id]: latestTurnMeta }));
 }
-}, [activeBranch, isStreaming, latestTurnMeta, turnMetaMap]);
+}, [activeBranch, isStreaming, latestTurnMeta, pipelinePhase, turnMetaMap]);
 ​// Real-time Auto-Feature detection while typing or attaching files
 const liveAutoIntent = useMemo(() => {
 if (!autoFeaturesEnabled) return null;
@@ -1157,21 +1534,18 @@ if (dismissedAutoKey === detected.toolId) return null;
 if (pinnedToolChip === detected.toolId) return null;
 return detected;
 }, [autoFeaturesEnabled, input, attachments, dismissedAutoKey, pinnedToolChip]);
-​// Reset dismissal when input clears
-useEffect(() => {
+​useEffect(() => {
 if (!input.trim() && attachments.length === 0) {
 setDismissedAutoKey(null);
 }
 }, [input, attachments.length]);
-​// Auto-resize composer textarea cleanly
-useEffect(() => {
+​useEffect(() => {
 const el = textareaRef.current;
 if (!el) return;
 el.style.height = "auto";
 el.style.height = ${Math.min(el.scrollHeight, 150)}px;
 }, [input]);
-​// Close overlays on Escape
-useEffect(() => {
+​useEffect(() => {
 const onKey = (e: KeyboardEvent) => {
 if (e.key === "Escape") {
 if (activeStudioTool) setActiveStudioTool(null);
@@ -1184,8 +1558,7 @@ else if (modelMenuOpen) setModelMenuOpen(false);
 window.addEventListener("keydown", onKey);
 return () => window.removeEventListener("keydown", onKey);
 }, [activeStudioTool, toolsDrawerOpen, plusOpen, threeDotOpen, modelMenuOpen]);
-​// Restore saved model + handle initial prompt launched from Home page
-useEffect(() => {
+​useEffect(() => {
 if (typeof window === "undefined") return;
 const sm = window.localStorage.getItem("lumo_selected_model");
 if (sm && availableModels.some((m) => m.id === sm)) setModelSlug(sm);
@@ -1209,7 +1582,7 @@ false,
 }, [availableModels, sendMessage]);
 ​useEffect(() => {
 endRef.current?.scrollIntoView({ behavior: "smooth" });
-}, [activeBranch.length, streamingContent, isStreaming]);
+}, [activeBranch.length, streamingContent, isStreaming, pipelinePhase]);
 ​const cleanupAudio = useCallback(() => {
 if (rafRef.current) cancelAnimationFrame(rafRef.current);
 rafRef.current = null;
@@ -1497,12 +1870,12 @@ else reader.readAsText(f);
 });
 setPlusOpen(false);
 };
-​/* ---------------- SMART AUTO-APPLY SEND PIPELINE (All Features Auto-Applied!) ---------------- */
+​/* ---------------- SMART AUTO-APPLY SEND PIPELINE WITH ANIMATED PHASES ---------------- */
 const executeSmartSend = useCallback(
 async (overrideText?: string) => {
 const rawPrompt = (overrideText ?? input).trim();
 const curAtts = overrideText ? [] : [...attachments];
-if ((!rawPrompt && !curAtts.length) || isStreaming) return;
+if ((!rawPrompt && !curAtts.length) || isStreaming || pipelinePhase !== "idle") return;
 ​if (!overrideText) {
 setInput("");
 setAttachments([]);
@@ -1513,10 +1886,10 @@ let effectiveModel = modelSlug;
 let effectiveThink = think;
 let effectiveWebSearch = webSearch;
 ​const appliedMeta: TurnAppliedMeta = {};
-​// 0. Auto-Feature Intent Engine
-const detected = autoFeaturesEnabled
+​const detected = autoFeaturesEnabled
 ? detectAutoFeatureIntent(promptToSend, curAtts)
 : null;
+​setActiveVisualTheme(detected?.visualTheme || "default");
 ​if (detected) {
 appliedMeta.autoFeatureLabel = ${detected.icon} ${detected.label};
 appliedMeta.autoFeatureToolId = detected.toolId;
@@ -1525,7 +1898,7 @@ effectiveWebSearch = true;
 appliedMeta.webSearchUsed = true;
 }
 }
-​// Auto-expand /slash workflows via Feature #10 backend parser if user sent a /command
+​// Auto-expand /slash workflows via Feature #10
 if (autoFeaturesEnabled && promptToSend.startsWith("/")) {
 try {
 const wfRes = await fetch("/api/lumo/workflows", {
@@ -1543,8 +1916,9 @@ showToast(⚡ Auto-applied ${wfData.command} workflow);
 }
 } catch {}
 }
-​// 1. Auto-Apply Feature #19 — Zero-Trust PII Firewall & Injection Guard
+​// Stage 1: Feature #19 — Zero-Trust PII Firewall & Injection Guard
 if (firewallEnabled && promptToSend) {
+setPipelinePhase("firewall");
 try {
 const fwRes = await fetch("/api/lumo/firewall", {
 method: "POST",
@@ -1561,6 +1935,7 @@ if (fwRes.ok && fwData?.inspection) {
 appliedMeta.firewallDecision = fwData.inspection.decision;
 appliedMeta.piiVaulted = Number(fwData.inspection.vault_token_count || 0);
 if (fwData.inspection.blocked) {
+setPipelinePhase("idle");
 showToast("🔐 Blocked by Zero-Trust Prompt Firewall");
 if (!overrideText) setInput(rawPrompt);
 return;
@@ -1569,14 +1944,20 @@ if (
 fwData.inspection.decision === "REDACT_AND_ALLOW" &&
 fwData.inspection.sanitized_text
 ) {
+setActiveVisualTheme("shield");
 promptToSend = fwData.inspection.sanitized_text;
 showToast(🔐 Auto-protected ${appliedMeta.piiVaulted} sensitive PII item(s));
 }
 }
 } catch {}
 }
-​// 2 & 3 in parallel: Feature #6 (Long-Term Memory Recall + Auto-Extract) & Feature #16 (Hybrid Auto-Router)
-const parallelTasks: Promise<void>[] = [];
+​// Stage 2: Feature #6 (Long-Term Memory) + Stage 3: Feature #16 (Hybrid Auto-Router)
+if (memoryEnabled && promptToSend) {
+setPipelinePhase("memory");
+} else if (autoRouteEnabled && promptToSend) {
+setPipelinePhase("routing");
+}
+​const parallelTasks: Promise<void>[] = [];
 ​if (memoryEnabled && promptToSend) {
 parallelTasks.push(
 (async () => {
@@ -1645,15 +2026,20 @@ appliedMeta.complexityScore = rtData.decision.complexity_score;
 );
 }
 ​if (parallelTasks.length > 0) {
+if (autoRouteEnabled && promptToSend) {
+setPipelinePhase("routing");
+}
 await Promise.all(parallelTasks);
 }
-​// If user explicitly pinned Canvas chip or comparison poll, add structured hint for cleaner output
-if (pinnedToolChip === "canvas" && !/```(?:html|svg|mermaid|jsx|tsx)/i.test(promptToSend)) {
+​if (pinnedToolChip === "canvas") {
 appliedMeta.autoFeatureLabel = "🎨 Canvas Mode";
 appliedMeta.autoFeatureToolId = "canvas";
+setActiveVisualTheme("canvas");
 }
 ​setLatestTurnMeta(appliedMeta);
-​await sendMessage(
+setPipelinePhase("generating");
+​try {
+await sendMessage(
 promptToSend,
 effectiveModel,
 effectiveThink,
@@ -1661,11 +2047,15 @@ curAtts,
 effectiveWebSearch,
 responseLength
 );
+} finally {
+setPipelinePhase("idle");
+}
 },
 [
 input,
 attachments,
 isStreaming,
+pipelinePhase,
 modelSlug,
 think,
 webSearch,
@@ -1824,7 +2214,7 @@ position: "fixed",
 inset: 0,
 zIndex: 190,
 background: "rgba(0, 0, 0, 0.78)",
-backdropFilter: "blur(6px)",
+backdropFilter: "blur(7px)",
 display: "flex",
 alignItems: "flex-start",
 justifyContent: "center",
@@ -1833,6 +2223,7 @@ overflowY: "auto",
 }}
 >
 <div
+className="lumo-anim-modal"
 onClick={(e) => e.stopPropagation()}
 style={{ width: "100%", maxWidth: 960, margin: "0 auto" }}
 >
@@ -1841,7 +2232,8 @@ style={{ width: "100%", maxWidth: 960, margin: "0 auto" }}
 </div>
 );
 };
-​const hasTypedInput = Boolean(input.trim() || attachments.length > 0);
+​const isBusy = isStreaming || pipelinePhase !== "idle";
+const hasTypedInput = Boolean(input.trim() || attachments.length > 0);
 const showAutoCompressHint =
 autoFeaturesEnabled && !compressBannerDismissed && activeBranch.length >= 12;
 ​return (
@@ -1856,7 +2248,23 @@ position: "relative",
 overflow: "hidden",
 }}
 >
-{/* ==================== ULTRA-CLEAN TOP BAR (= | Model ▾ | ✎ •••) ==================== /}
+{/* Hardware-Accelerated Scoped Animation Definitions */}
+<style>{LUMO_ANIMATION_CSS}</style>
+​{/* Live Top Aurora Progress Hairline while Pipeline/Streaming is Active */}
+{isBusy && (
+<div
+className="lumo-anim-aurora-bar"
+style={{
+position: "absolute",
+top: 0,
+left: 0,
+right: 0,
+height: 2.5,
+zIndex: 45,
+}}
+/>
+)}
+​{/* ==================== ULTRA-CLEAN TOP BAR (= | Model ▾ | ✎ •••) ==================== /}
 <header
 style={{
 display: "flex",
@@ -1873,6 +2281,7 @@ flexShrink: 0,
 <button
 type="button"
 aria-label="Open menu and chat history"
+className="lumo-btn-interactive"
 onClick={() => {
 setSidebarOpen(true);
 setModelMenuOpen(false);
@@ -1906,12 +2315,27 @@ cursor: "pointer",
 }}
 >
 <span>{autoRouteEnabled ? LUMO Auto · ${curModel.badge} : curModel.displayName}</span>
-<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.7 }}>
+<svg
+width="14"
+height="14"
+viewBox="0 0 24 24"
+fill="none"
+stroke="currentColor"
+strokeWidth="2.2"
+strokeLinecap="round"
+strokeLinejoin="round"
+style={{
+opacity: 0.7,
+transition: "transform 0.2s ease",
+transform: modelMenuOpen ? "rotate(180deg)" : "rotate(0deg)",
+}}
+>
 <polyline points="6 9 12 15 18 9" />
 </svg>
 </button>
 ​{modelMenuOpen && (
 <div
+className="lumo-anim-popup"
 style={{
 position: "absolute",
 top: "115%",
@@ -2006,6 +2430,7 @@ cursor: "pointer",
 type="button"
 aria-label="New chat"
 title="New chat"
+className="lumo-btn-interactive"
 onClick={() => {
 createNewConversation(activeProjectId);
 setPinnedToolChip(null);
@@ -2024,6 +2449,7 @@ style={topIconBtn}
 type="button"
 aria-label="Options and LUMO tools"
 title="Options & Tools"
+className="lumo-btn-interactive"
 onClick={() => {
 setThreeDotOpen((o) => !o);
 setModelMenuOpen(false);
@@ -2038,6 +2464,7 @@ style={topIconBtn}
 </button>
 ​{threeDotOpen && (
 <div
+className="lumo-anim-popup"
 style={{
 position: "absolute",
 top: "115%",
@@ -2189,10 +2616,11 @@ style={menuActionStyle}
 )}
 </div>
 </header>
-​{/* TOAST */}
+​{/* ANIMATED TOAST */}
 {toast && (
 <div
 role="status"
+className="lumo-anim-toast"
 style={{
 position: "fixed",
 top: 60,
@@ -2204,6 +2632,7 @@ padding: "8px 14px",
 borderRadius: 10,
 fontSize: 12.5,
 fontWeight: 600,
+boxShadow: "0 10px 26px var(--lumo-primary-glow)",
 }}
 >
 ✓ {toast}
@@ -2221,12 +2650,13 @@ position: "fixed",
 inset: 0,
 zIndex: 150,
 background: "var(--lumo-bg-overlay)",
-backdropFilter: "blur(4px)",
+backdropFilter: "blur(5px)",
 display: "flex",
 justifyContent: "flex-end",
 }}
 >
 <aside
+className="lumo-anim-slide-right"
 onClick={(e) => e.stopPropagation()}
 style={{
 width: 375,
@@ -2272,12 +2702,14 @@ return (
 {STUDIO_CATEGORY_LABELS[cat]}
 </div>
 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-{items.map((tool) => (
+{items.map((tool, idx) => (
 <button
 key={tool.id}
 type="button"
 onClick={() => openStudioTool(tool.id, true)}
+className="lumo-btn-interactive lumo-anim-chip"
 style={{
+animationDelay: ${idx * 30}ms,
 textAlign: "left",
 padding: "9px 10px",
 borderRadius: 11,
@@ -2315,11 +2747,13 @@ position: "fixed",
 inset: 0,
 zIndex: 120,
 background: "var(--lumo-bg-overlay)",
+backdropFilter: "blur(4px)",
 display: "flex",
 }}
 onClick={() => setSidebarOpen(false)}
 >
 <aside
+className="lumo-anim-slide-left"
 onClick={(e) => e.stopPropagation()}
 style={{
 width: 300,
@@ -2349,7 +2783,7 @@ onClick={() => {
 createNewConversation(activeProjectId);
 setSidebarOpen(false);
 }}
-className="lumo-btn-orange"
+className="lumo-btn-orange lumo-btn-interactive"
 style={{ width: "100%" }}
 >
 + New Chat
@@ -2360,7 +2794,7 @@ onClick={() => {
 setSidebarOpen(false);
 setToolsDrawerOpen(true);
 }}
-className="lumo-pill-dark"
+className="lumo-pill-dark lumo-btn-interactive"
 style={{ width: "100%", justifyContent: "center" }}
 >
 ✨ All 20 LUMO Studio Tools
@@ -2392,7 +2826,7 @@ cursor: "pointer",
 </button>
 </div>
 ​{creatingProject && (
-<div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+<div className="lumo-anim-popup" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
 <input
 value={newProjectName}
 onChange={(e) => setNewProjectName(e.target.value)}
@@ -2558,21 +2992,21 @@ setShowScrollBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 180);
 style={{ flex: 1, overflowY: "auto", padding: "8px 16px 24px" }}
 >
 <div style={{ maxWidth: 780, margin: "0 auto", display: "flex", flexDirection: "column", gap: 18 }}>
-{activeBranch.length === 0 && !isStreaming && (
-<div style={{ marginTop: "16vh", textAlign: "center", padding: "24px 12px" }}>
+{activeBranch.length === 0 && !isBusy && (
+<div className="lumo-anim-msg-ai" style={{ marginTop: "15vh", textAlign: "center", padding: "24px 12px" }}>
 <div
+className="lumo-anim-spark"
 style={{
-width: 48,
-height: 48,
-margin: "0 auto 14px",
-borderRadius: 14,
-background: "linear-gradient(135deg, #2563eb, #3b82f6)",
+width: 52,
+height: 52,
+margin: "0 auto 16px",
+borderRadius: 16,
+background: "linear-gradient(135deg, #2563eb, #38bdf8)",
 color: "#ffffff",
 display: "flex",
 alignItems: "center",
 justifyContent: "center",
-fontSize: 22,
-boxShadow: "0 6px 20px var(--lumo-primary-glow)",
+fontSize: 24,
 }}
 >
 ✦
@@ -2583,18 +3017,22 @@ Hello, how can I help?
 <p style={{ color: "var(--lumo-text-muted)", fontSize: "0.92rem", marginTop: 6 }}>
 Smart features auto-apply as you chat — compare options, build UIs, or tap voice to talk.
 </p>
-​{/* Subtle Interactive Starter Suggestions */}
-<div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 18 }}>
+​{/* Staggered Animated Starter Suggestions */}
+<div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 20 }}>
 {[
 "PostgreSQL vs MongoDB — in dono me se kaun sa sahi hai?",
 "Build an animated glassmorphic pricing card in HTML",
 "Deep research on self-hosted AI stack 2026",
-].map((starter) => (
+].map((starter, idx) => (
 <button
 key={starter}
 type="button"
 onClick={() => void executeSmartSend(starter)}
-style={smartFollowUpPill}
+className="lumo-btn-interactive lumo-anim-chip"
+style={{
+...smartFollowUpPill,
+animationDelay: ${idx * 90}ms,
+}}
 >
 {starter}
 </button>
@@ -2612,20 +3050,20 @@ const prevUserMsg =
 ? activeBranch[msgIdx - 1]
 : null;
 const turnMeta = turnMetaMap[msg.id];
-​// Compute smart in-chat interactive poll + contextual proceed chips for assistant turns
-const interactivePoll = !isUser
+​const interactivePoll = !isUser
 ? extractInteractivePollFromTurn(prevUserMsg?.content || "", msg.content)
 : null;
 const prevIntent = prevUserMsg
 ? detectAutoFeatureIntent(prevUserMsg.content, prevUserMsg.attachments || [])
 : null;
 const smartFollowUps =
-!isUser && isLastMessage && !isStreaming
+!isUser && isLastMessage && !isBusy
 ? buildSmartFollowUpActions(prevUserMsg?.content || "", msg.content, prevIntent)
 : [];
 ​return (
 <article
 key={msg.id}
+className={isUser ? "lumo-anim-msg-user" : "lumo-anim-msg-ai"}
 style={{
 alignSelf: isUser ? "flex-end" : "stretch",
 maxWidth: isUser ? "86%" : "100%",
@@ -2635,7 +3073,7 @@ background: isUser ? "var(--lumo-user-bubble)" : "transparent",
 border: isUser ? "1px solid var(--lumo-user-border)" : "none",
 }}
 >
-{/* Subtle Auto-Applied Feature Strip (only when features auto-ran on this turn) */}
+{/* Subtle Auto-Applied Feature Strip */}
 {!isUser && (turnMeta || getSiblings(msg).length > 1) && (
 <div
 style={{
@@ -2652,6 +3090,7 @@ marginBottom: 6,
 <button
 type="button"
 onClick={() => openStudioTool(turnMeta.autoFeatureToolId!)}
+className="lumo-btn-interactive lumo-anim-chip"
 style={subtleAutoPill}
 >
 {turnMeta.autoFeatureLabel}
@@ -2661,6 +3100,7 @@ style={subtleAutoPill}
 <button
 type="button"
 onClick={() => openStudioTool("hybrid_router")}
+className="lumo-btn-interactive lumo-anim-chip"
 style={subtleAutoPill}
 >
 🧭 {turnMeta.routedModel}
@@ -2670,6 +3110,7 @@ style={subtleAutoPill}
 <button
 type="button"
 onClick={() => openStudioTool("firewall")}
+className="lumo-btn-interactive lumo-anim-chip"
 style={subtleAutoPill}
 >
 🔐 {turnMeta.piiVaulted} PII protected
@@ -2679,6 +3120,7 @@ style={subtleAutoPill}
 <button
 type="button"
 onClick={() => openStudioTool("memory")}
+className="lumo-btn-interactive lumo-anim-chip"
 style={subtleAutoPill}
 >
 🧠 {turnMeta.memoryRecalled} memory
@@ -2761,7 +3203,7 @@ Save
 </button>
 </div>
 )}
-​{/* INTERACTIVE IN-CHAT POLL / OPTION PICKER CARD (Auto-rendered on comparison/choice turns!) */}
+​{/* INTERACTIVE IN-CHAT POLL / OPTION PICKER CARD */}
 {!isUser && interactivePoll && (
 <InteractivePollCard
 poll={interactivePoll}
@@ -2777,9 +3219,10 @@ I choose "${opt.title}". Proceed step-by-step with complete implementation detai
 onOpenCouncil={() => openStudioTool("council", true)}
 />
 )}
-​{/* Inline Fact Check Badge (shown after Verify Claims) */}
+​{/* Inline Fact Check Badge */}
 {!isUser && inlineFact && (
 <div
+className="lumo-anim-chip"
 style={{
 marginTop: 10,
 padding: "6px 10px",
@@ -2810,13 +3253,14 @@ Inspect →
 </button>
 </div>
 )}
-​{/* SMART CONTEXTUAL NEXT-STEP / PROCEED BUTTONS (Like Gemini Follow-Up Chips!) */}
+​{/* STAGGERED SMART FOLLOW-UP / PROCEED CHIPS */}
 {smartFollowUps.length > 0 && (
 <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 12 }}>
-{smartFollowUps.map((act) => (
+{smartFollowUps.map((act, idx) => (
 <button
 key={act.id}
 type="button"
+className="lumo-btn-interactive lumo-anim-chip"
 onClick={() => {
 if (act.kind === "prompt" && act.promptText) {
 void executeSmartSend(act.promptText);
@@ -2826,7 +3270,10 @@ openStudioTool(act.toolId, true);
 void runInlineFactCheck(msg);
 }
 }}
-style={smartFollowUpPill}
+style={{
+...smartFollowUpPill,
+animationDelay: ${idx * 70}ms,
+}}
 >
 <span>{act.icon}</span>
 <span>{act.label}</span>
@@ -2834,7 +3281,7 @@ style={smartFollowUpPill}
 ))}
 </div>
 )}
-​{/* Clean Icon-Only Action Row (Matches Screenshot #2) */}
+​{/* Clean Icon-Only Action Row */}
 {!isUser && (
 <>
 <div
@@ -2850,6 +3297,7 @@ position: "relative",
 <button
 type="button"
 aria-label="Helpful"
+className="lumo-btn-interactive"
 onClick={() => {
 submitFeedback(msg.id, "helpful");
 showToast("Marked helpful");
@@ -2870,6 +3318,7 @@ submittedFeedbackIds[msg.id] === "helpful"
 ​<button
 type="button"
 aria-label="Not helpful"
+className="lumo-btn-interactive"
 onClick={() => {
 submitFeedback(msg.id, "not_helpful");
 showToast("Feedback recorded");
@@ -2890,6 +3339,7 @@ submittedFeedbackIds[msg.id] === "not_helpful"
 ​<button
 type="button"
 aria-label="Share response"
+className="lumo-btn-interactive"
 onClick={() => shareAnswer(msg.content)}
 style={cleanIconActionBtn}
 >
@@ -2904,6 +3354,7 @@ style={cleanIconActionBtn}
 ​<button
 type="button"
 aria-label="Copy response"
+className="lumo-btn-interactive"
 onClick={() => {
 navigator.clipboard?.writeText(msg.content);
 showToast("Copied");
@@ -2918,6 +3369,7 @@ style={cleanIconActionBtn}
 ​<button
 type="button"
 aria-label="More message actions"
+className="lumo-btn-interactive"
 onClick={() =>
 setOpenMoreMenuId((cur) => (cur === msg.id ? null : msg.id))
 }
@@ -2930,10 +3382,10 @@ style={cleanIconActionBtn}
 </svg>
 </button>
 </div>
-​{/* Right Speaker Icon */}
-<button
+​<button
 type="button"
 aria-label={speakingMsgId === msg.id ? "Stop speaking" : "Read aloud"}
+className="lumo-btn-interactive"
 onClick={() =>
 speakingMsgId === msg.id ? stopSpeaking() : speakText(msg.content, msg.id)
 }
@@ -2953,6 +3405,7 @@ speakingMsgId === msg.id
 </button>
 ​{openMoreMenuId === msg.id && (
 <div
+className="lumo-anim-popup"
 style={{
 position: "absolute",
 bottom: "130%",
@@ -3073,29 +3526,29 @@ LUMO is AI and can make mistakes.
 </article>
 );
 })}
-​{isStreaming &&
+​{/* STAGE-AWARE LIVE STREAMING / MULTI-STAGE NEURAL THINKING VISUALIZER */}
+{isBusy &&
 (streamingContent ? (
-<article style={{ padding: "4px 2px" }}>
+<article className="lumo-anim-msg-ai" style={{ padding: "4px 2px" }}>
 <div>
 {renderFormattedMessage(streamingContent, showToast, true, () =>
 openStudioTool("canvas", true)
 )}
+<span className="lumo-stream-caret" aria-hidden="true" />
 </div>
 </article>
 ) : (
-<div className="lumo-v3-ring-box">
-<div className="lumo-v3-spinner" />
-<div>
-<div style={{ fontSize: 13.5, fontWeight: 700 }}>LUMO is thinking…</div>
-<div style={{ fontSize: 12, color: "var(--lumo-text-muted)" }}>
-{processingStage || "Applying smart features & generating response"}
-</div>
-</div>
-</div>
+<NeuralThinkingVisualizer
+phase={pipelinePhase}
+visualTheme={activeVisualTheme}
+stageText={processingStage || "Applying smart features & generating response"}
+activeFeatureLabel={latestTurnMeta?.autoFeatureLabel}
+/>
 ))}
 ​{error && (
 <div
 data-testid="workspace-honest-rejection"
+className="lumo-anim-msg-ai"
 style={{
 padding: "10px 14px",
 borderRadius: 12,
@@ -3124,6 +3577,7 @@ Retry
 <button
 type="button"
 aria-label="Scroll to bottom"
+className="lumo-btn-interactive lumo-anim-chip"
 onClick={() => endRef.current?.scrollIntoView({ behavior: "smooth" })}
 style={{
 position: "absolute",
@@ -3154,6 +3608,7 @@ fontWeight: 700,
 ​{/* Auto-Detected Long Context Compression Suggestion (Feature #9) */}
 {showAutoCompressHint && (
 <div
+className="lumo-anim-popup"
 style={{
 display: "flex",
 alignItems: "center",
@@ -3190,6 +3645,7 @@ style={{ background: "none", border: "none", color: "var(--lumo-text-muted)", cu
 ​{/* /Slash Workflow Autocomplete Palette (Feature #10) */}
 {filteredSlashCommands.length > 0 && (
 <div
+className="lumo-anim-popup"
 style={{
 padding: 8,
 borderRadius: 16,
@@ -3217,6 +3673,7 @@ style={{ ...menuActionStyle, display: "flex", justifyContent: "space-between", a
 ​{/* Voice Typing Stage 2: Live Waveform */}
 {voiceStage === "recording" && (
 <div
+className="lumo-anim-popup"
 style={{
 padding: "10px 14px",
 borderRadius: 18,
@@ -3239,7 +3696,16 @@ gap: 8,
 </div>
 <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 4, height: 32 }}>
 {waveformBars.map((h, i) => (
-<div key={i} style={{ width: 4, height: ${h}%, borderRadius: 4, background: "var(--lumo-primary)" }} />
+<div
+key={i}
+style={{
+width: 4,
+height: ${h}%,
+borderRadius: 4,
+background: "var(--lumo-primary)",
+transition: "height 0.08s ease",
+}}
+/>
 ))}
 </div>
 {transcriptPreview && <div style={{ fontSize: 13 }}>“{transcriptPreview}”</div>}
@@ -3248,6 +3714,7 @@ gap: 8,
 ​{/* Voice Typing Stage 3: Editable Preview */}
 {voiceStage === "preview" && (
 <div
+className="lumo-anim-popup"
 style={{
 padding: 10,
 borderRadius: 16,
@@ -3284,6 +3751,7 @@ Send to LUMO
 ​{/* Clean + Attachment & Tool Picker Sheet */}
 {plusOpen && (
 <div
+className="lumo-anim-popup"
 style={{
 padding: 12,
 borderRadius: 18,
@@ -3296,9 +3764,9 @@ gap: 10,
 }}
 >
 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-<button type="button" onClick={() => imgInputRef.current?.click()} className="lumo-pill-dark">🖼️ Image</button>
-<button type="button" onClick={() => camInputRef.current?.click()} className="lumo-pill-dark">📷 Camera</button>
-<button type="button" onClick={() => fileInputRef.current?.click()} className="lumo-pill-dark">📄 File / CSV / PDF</button>
+<button type="button" onClick={() => imgInputRef.current?.click()} className="lumo-pill-dark lumo-btn-interactive">🖼️ Image</button>
+<button type="button" onClick={() => camInputRef.current?.click()} className="lumo-pill-dark lumo-btn-interactive">📷 Camera</button>
+<button type="button" onClick={() => fileInputRef.current?.click()} className="lumo-pill-dark lumo-btn-interactive">📄 File / CSV / PDF</button>
 <button
 type="button"
 onClick={() => {
@@ -3306,32 +3774,33 @@ setWebSearch((w) => !w);
 setPlusOpen(false);
 showToast(!webSearch ? "Web Search ON" : "Web Search OFF");
 }}
-className={webSearch ? "lumo-btn-orange" : "lumo-pill-dark"}
+className={webSearch ? "lumo-btn-orange lumo-btn-interactive" : "lumo-pill-dark lumo-btn-interactive"}
 >
 🌐 Search {webSearch ? "ON" : "OFF"}
 </button>
 </div>
 <div style={{ borderTop: "1px solid var(--lumo-border-subtle)", paddingTop: 8, display: "flex", flexWrap: "wrap", gap: 8 }}>
-<button type="button" onClick={() => openStudioTool("canvas", true)} className="lumo-pill-dark">🎨 Canvas</button>
-<button type="button" onClick={() => openStudioTool("deep_research", true)} className="lumo-pill-dark">🔬 Deep Research</button>
-<button type="button" onClick={() => openStudioTool("council", true)} className="lumo-pill-dark">⚖️ AI Council</button>
-<button type="button" onClick={() => openStudioTool("vision_debug", true)} className="lumo-pill-dark">👁️ Vision Debug</button>
-<button type="button" onClick={() => openStudioTool("data_analyst", true)} className="lumo-pill-dark">📊 Data Analyst</button>
+<button type="button" onClick={() => openStudioTool("canvas", true)} className="lumo-pill-dark lumo-btn-interactive">🎨 Canvas</button>
+<button type="button" onClick={() => openStudioTool("deep_research", true)} className="lumo-pill-dark lumo-btn-interactive">🔬 Deep Research</button>
+<button type="button" onClick={() => openStudioTool("council", true)} className="lumo-pill-dark lumo-btn-interactive">⚖️ AI Council</button>
+<button type="button" onClick={() => openStudioTool("vision_debug", true)} className="lumo-pill-dark lumo-btn-interactive">👁️ Vision Debug</button>
+<button type="button" onClick={() => openStudioTool("data_analyst", true)} className="lumo-pill-dark lumo-btn-interactive">📊 Data Analyst</button>
 <button
 type="button"
 onClick={() => {
 setPlusOpen(false);
 setToolsDrawerOpen(true);
 }}
-className="lumo-pill-dark"
+className="lumo-pill-dark lumo-btn-interactive"
 >
 ✨ All 20 Tools
 </button>
 </div>
 </div>
 )}
-​{/* TWO-ROW FLOATING COMPOSER CARD (Matches Screenshot #2) /}
+​{/* TWO-ROW FLOATING COMPOSER CARD WITH FOCUS AURA /}
 <form
+className="lumo-composer-shell"
 onSubmit={(e) => {
 e.preventDefault();
 void executeSmartSend();
@@ -3354,6 +3823,7 @@ boxShadow: "var(--lumo-shadow-md)",
 att.type === "image" && att.dataUrl ? (
 <div
 key={att.id}
+className="lumo-anim-chip"
 style={{
 position: "relative",
 width: 68,
@@ -3375,7 +3845,7 @@ style={chipDismissCircle}
 </button>
 </div>
 ) : (
-<div key={att.id} style={composerChipPill}>
+<div key={att.id} className="lumo-anim-chip" style={composerChipPill}>
 <span>📄 {att.name.slice(0, 18)}</span>
 <button
 type="button"
@@ -3388,7 +3858,7 @@ style={inlineChipCloseBtn}
 )
 )}
 ​{pinnedToolMeta && (
-<div style={composerChipPill}>
+<div className="lumo-anim-chip" style={composerChipPill}>
 <button
 type="button"
 onClick={() => setActiveStudioTool(pinnedToolMeta.id)}
@@ -3414,10 +3884,11 @@ style={inlineChipCloseBtn}
 </button>
 </div>
 )}
-​{/* Real-Time Auto-Detected Feature Chip (click to open studio or send to auto-apply!) */}
+​{/* Real-Time Auto-Detected Feature Chip with Shimmer */}
 {liveAutoIntent && (
 <div
 title={liveAutoIntent.reason}
+className="lumo-anim-chip lumo-shimmer-card"
 style={{
 ...composerChipPill,
 border: "1px solid var(--lumo-primary)",
@@ -3479,32 +3950,29 @@ boxShadow: "none",
 maxHeight: 150,
 }}
 />
-​{/* Bottom Controls Row inside Composer (+ on left | Mic + Up-Arrow / Voice Wave on right) */}
+​{/* Bottom Controls Row inside Composer */}
 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
 <button
 type="button"
 aria-label="Attach files or tools"
+className="lumo-btn-interactive"
 onClick={() => setPlusOpen((o) => !o)}
-style={composerIconBtn}
+style={{
+...composerIconBtn,
+transform: plusOpen ? "rotate(45deg)" : "rotate(0deg)",
+}}
 >
-{plusOpen ? (
-<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-<line x1="18" y1="6" x2="6" y2="18" />
-<line x1="6" y1="6" x2="18" y2="18" />
-</svg>
-) : (
 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
 <line x1="12" y1="5" x2="12" y2="19" />
 <line x1="5" y1="12" x2="19" y2="12" />
 </svg>
-)}
 </button>
 ​<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-{/* Voice Typing Mic Button */}
 <button
 type="button"
 aria-label="Voice typing"
 title="Voice typing"
+className="lumo-btn-interactive"
 onClick={() =>
 voiceStage === "recording" ? finishVoiceTyping() : void startVoiceTyping()
 }
@@ -3519,12 +3987,15 @@ color: voiceStage === "recording" ? "var(--lumo-danger)" : "var(--lumo-text-seco
 <line x1="12" x2="12" y1="19" y2="22" />
 </svg>
 </button>
-​{/* Rightmost Circular Action: Stop / Up-Arrow Send / Live Voice Talk Wave */}
-{isStreaming ? (
+​{isBusy ? (
 <button
 type="button"
 aria-label="Stop generation"
-onClick={stopGeneration}
+className="lumo-btn-interactive"
+onClick={() => {
+stopGeneration();
+setPipelinePhase("idle");
+}}
 style={{
 width: 40,
 height: 40,
@@ -3548,6 +4019,7 @@ flexShrink: 0,
 type="submit"
 data-testid="workspace-submit-btn"
 aria-label="Send message"
+className="lumo-btn-interactive lumo-anim-chip"
 style={{
 width: 40,
 height: 40,
@@ -3560,6 +4032,7 @@ alignItems: "center",
 justifyContent: "center",
 cursor: "pointer",
 flexShrink: 0,
+boxShadow: "0 4px 16px var(--lumo-primary-glow)",
 }}
 >
 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
@@ -3572,6 +4045,7 @@ flexShrink: 0,
 type="button"
 aria-label="Start live voice talk"
 title="Live Voice Talk"
+className="lumo-btn-interactive"
 onClick={() => {
 setVoiceTalkOpen(true);
 void startLiveVoiceTurn();
@@ -3588,6 +4062,7 @@ alignItems: "center",
 justifyContent: "center",
 cursor: "pointer",
 flexShrink: 0,
+boxShadow: "0 4px 16px var(--lumo-primary-glow)",
 }}
 >
 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
@@ -3604,12 +4079,13 @@ flexShrink: 0,
 </form>
 </div>
 </footer>
-​{/* ==================== FULLSCREEN LIVE VOICE TALK OVERLAY ==================== */}
+​{/* ==================== FULLSCREEN ANIMATED LIVE VOICE TALK OVERLAY ==================== */}
 {voiceTalkOpen && (
 <div
 role="dialog"
 aria-modal="true"
 aria-label="LUMO Live Voice Talk"
+className="lumo-anim-modal"
 style={{
 position: "fixed",
 inset: 0,
@@ -3655,6 +4131,32 @@ cursor: "pointer",
 </div>
 </div>
 ​<div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 22, textAlign: "center", maxWidth: 360 }}>
+{/* Concentric Sonar Ripples + Neural Voice Orb */}
+<div style={{ position: "relative", width: 170, height: 170, display: "flex", alignItems: "center", justifyContent: "center" }}>
+{(voiceOrbState === "listening" || voiceOrbState === "speaking") && (
+<>
+<span
+style={{
+position: "absolute",
+inset: 10,
+borderRadius: "50%",
+border: 2px solid ${voiceOrbState === "listening" ? "#22c55e" : "#3b82f6"},
+animation: "lumoSonarRipple 1.8s ease-out infinite",
+pointerEvents: "none",
+}}
+/>
+<span
+style={{
+position: "absolute",
+inset: 10,
+borderRadius: "50%",
+border: 2px solid ${voiceOrbState === "listening" ? "#22c55e" : "#3b82f6"},
+animation: "lumoSonarRipple 1.8s ease-out 0.9s infinite",
+pointerEvents: "none",
+}}
+/>
+</>
+)}
 <button
 type="button"
 onClick={() =>
@@ -3665,6 +4167,8 @@ voiceOrbState === "speaking"
 : void startLiveVoiceTurn()
 }
 style={{
+position: "relative",
+zIndex: 2,
 width: 148,
 height: 148,
 borderRadius: "50%",
@@ -3672,12 +4176,14 @@ border: "none",
 background:
 voiceOrbState === "error"
 ? "radial-gradient(circle, #ef4444, #991b1b)"
+: voiceOrbState === "listening"
+? "radial-gradient(circle at 35% 35%, #4ade80, #16a34a 65%, #14532d)"
 : "radial-gradient(circle at 35% 35%, #60a5fa, #2563eb 65%, #1e3a8a)",
-boxShadow: "0 0 42px var(--lumo-primary-glow)",
+boxShadow: "0 0 46px var(--lumo-primary-glow)",
 color: "#ffffff",
 fontSize: 42,
 cursor: "pointer",
-transition: "transform 0.2s ease",
+transition: "transform 0.25s cubic-bezier(0.22, 1, 0.36, 1)",
 transform:
 voiceOrbState === "listening" || voiceOrbState === "speaking"
 ? "scale(1.06)"
@@ -3692,7 +4198,28 @@ voiceOrbState === "listening" || voiceOrbState === "speaking"
 ? "✦"
 : "●"}
 </button>
-​<div style={{ fontSize: 14, fontWeight: 700, color: "var(--lumo-primary)", textTransform: "uppercase" }}>
+</div>
+​{/* Live Equalizer Strip */}
+<div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 3, height: 34 }}>
+{waveformBars.map((h, i) => (
+<div
+key={i}
+style={{
+width: 4,
+height:
+voiceOrbState === "listening"
+? ${h}%
+: voiceOrbState === "speaking"
+? ${Math.max(24, 30 + Math.round(Math.abs(Math.sin(i * 0.7)) * 65))}%
+: "20%",
+borderRadius: 999,
+background: voiceOrbState === "listening" ? "#4ade80" : "var(--lumo-primary)",
+transition: "height 0.1s ease",
+}}
+/>
+))}
+</div>
+​<div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--lumo-primary)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
 {voiceOrbState}
 </div>
 ​<p style={{ margin: 0, fontSize: 16, lineHeight: 1.55, color: "var(--lumo-text-primary)" }}>
@@ -3703,7 +4230,7 @@ voiceOrbState === "listening" || voiceOrbState === "speaking"
 <button
 type="button"
 onClick={() => void startLiveVoiceTurn()}
-className="lumo-btn-orange"
+className="lumo-btn-orange lumo-btn-interactive"
 style={{ padding: "10px 22px", fontSize: 14 }}
 >
 🎙️ Speak
@@ -3711,6 +4238,7 @@ style={{ padding: "10px 22px", fontSize: 14 }}
 <button
 type="button"
 onClick={closeVoiceTalk}
+className="lumo-btn-interactive"
 style={{
 padding: "10px 22px",
 borderRadius: 9999,
@@ -3736,6 +4264,7 @@ style={{
 position: "fixed",
 inset: 0,
 background: "var(--lumo-bg-overlay)",
+backdropFilter: "blur(4px)",
 display: "flex",
 alignItems: "center",
 justifyContent: "center",
@@ -3745,6 +4274,7 @@ padding: 16,
 onClick={() => setDetailsModalMsg(null)}
 >
 <div
+className="lumo-anim-modal"
 onClick={(e) => e.stopPropagation()}
 style={{
 width: 400,

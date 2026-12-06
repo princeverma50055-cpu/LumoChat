@@ -1,102 +1,36 @@
-# =============================================================================
-# LUMO Platform — Master Git Ignore Configuration
-# Owner: Prince Verma | ProjectX Hub (https://projectxhub.in)
-# =============================================================================
-
-# Environment & Secrets (NEVER COMMIT)
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-.env.production
-*.pem
-*.key
-*.crt
-secrets/
-
-# Python
-__pycache__/
+Python & Pytest
+​pycache/
 *.py[cod]
 *$py.class
 *.so
 .Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-/lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
 .venv/
 venv/
 ENV/
-env/
 .pytest_cache/
-.coverage
-htmlcov/
-.mypy_cache/
+backend/.pytest_cache/
 .ruff_cache/
-
-# Node / TypeScript / Next.js
-node_modules/
+.mypy_cache/
+htmlcov/
+.coverage
+​Node & Next.js
+​node_modules/
+apps/web/.next/
 .next/
 out/
-.turbo/
-*.tsbuildinfo
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-
-# Self-Hosted Model Weights & Blobs (Tracked via Model Registry, not Git)
-models/weights/
-*.gguf
-*.safetensors
-*.bin
-*.pt
-*.pth
-*.onnx
-*.tflite
-
-# Local User Uploads & Runtime Storage
-storage/
-uploads/
-tmp/
-temp/
-
-# Database & Infrastructure Volumes
-postgres_data/
-redis_data/
-prometheus_data/
-grafana_data/
-
-# Mobile (Capacitor / Android / iOS)
-apps/mobile/android/.gradle/
-apps/mobile/android/app/build/
-apps/mobile/android/local.properties
-apps/mobile/ios/App/Pods/
-apps/mobile/ios/App/build/
-*.apk
-*.aab
-*.ipa
-
-# Testing & Playwright
-test-results/
-playwright-report/
-playwright/.cache/
-
-# IDEs & OS
-.idea/
-.vscode/*
-!.vscode/extensions.json
-.DS_Store
+dist/
+build/
+.tsbuildinfo
+npm-debug.log
+​Environment & Secrets (NEVER commit)
+​.env
+.env.local
+.env.*.local
+backend/.env
+apps/web/.env.local
+​OS & Editor
+​.DS_Store
 Thumbs.db
+*.swp
+.idea/
+.vscode/

@@ -476,3 +476,6 @@ class ModelRegistry:
 
 
 model_registry = ModelRegistry()
+
+NVIDIA_PROVIDER_CONTEXT_WINDOW = 131072
+TierRoutingPolicy = AIModelConfig

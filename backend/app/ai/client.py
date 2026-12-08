@@ -978,3 +978,5 @@ class AIInferenceClient(SelfHostedInferenceClient):
 
 
 ai_client = AIInferenceClient()
+
+LumoAIClient = AIInferenceClient

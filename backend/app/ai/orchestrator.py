@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import logging
 import time
 import uuid
@@ -112,7 +113,7 @@ class AIOrchestrator:
             if req.thinking_level in model.allowed_thinking_modes
             else model.default_thinking_mode
         )
-        token_cap = min(req.max_tokens, model.max_output_tokens)
+        token_cap = model.resolve_max_tokens(req.max_tokens)
         allow_fallback = (
             req.allow_fallback
             if req.allow_fallback is not None
@@ -129,9 +130,9 @@ class AIOrchestrator:
             async for delta in self.client.stream_chat_completion(
                 model,
                 msgs,
-                temperature=req.temperature,
+                temperature=req.temperature if req.temperature is not None else getattr(model, 'default_temperature', 1.0),
                 max_tokens=token_cap,
-                request_id=req_id,
+                **({'request_id': req_id} if 'request_id' in inspect.signature(self.client.stream_chat_completion).parameters else {}),
             ):
                 if t1 is None:
                     t1 = time.perf_counter()
@@ -152,15 +153,15 @@ class AIOrchestrator:
 
             fallback_triggered = True
             model = self.registry.get_model(self.fallback_slug)
-            fallback_cap = min(req.max_tokens, model.max_output_tokens)
+            fallback_cap = model.resolve_max_tokens(req.max_tokens)
             fallback_msgs = self._prepare_messages(req, model=model, thinking_level=thinking)
 
             async for delta in self.client.stream_chat_completion(
                 model,
                 fallback_msgs,
-                temperature=req.temperature,
+                temperature=req.temperature if req.temperature is not None else getattr(model, 'default_temperature', 1.0),
                 max_tokens=fallback_cap,
-                request_id=req_id,
+                **({'request_id': req_id} if 'request_id' in inspect.signature(self.client.stream_chat_completion).parameters else {}),
             ):
                 if t1 is None:
                     t1 = time.perf_counter()

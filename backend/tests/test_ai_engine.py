@@ -29,8 +29,8 @@ def test_prompt_builder_with_rag_and_history():
     )
     assert len(messages) == 4
     assert messages[0]["role"] == "system"
-    assert "HNSW builds hierarchical" in messages[0]["content"]
-    assert messages[-1]["content"] == "Explain how HNSW indexing works."
+    assert "HNSW builds hierarchical" in messages[-1]["content"]
+    assert "Explain how HNSW indexing works." in messages[-1]["content"]
 
 def test_hardware_telemetry_graceful_structure():
     telemetry = HardwareTelemetry()

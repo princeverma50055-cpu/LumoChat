@@ -1,14 +1,5 @@
 """
-LUMO Canonical Service Contracts & Typed Interfaces (Stage 3)
-Enforces strict service boundaries, error codes, and data structures across:
-- Self-Hosted Inference Engine
-- AI Brain & Reasoning Engine
-- Memory Intelligence & Privacy
-- Knowledge Engine & Hybrid Retrieval
-- Autonomous Agents & Permission System
-- Multimodal Intelligence
-- AI Security Guardrails
-- AI Observability & Evaluation
+LUMO Canonical Service Contracts & Typed Interfaces (Phase 1 — NVIDIA NIM + Self-Hosted)
 """
 from __future__ import annotations
 
@@ -19,7 +10,7 @@ from pydantic import BaseModel, Field
 
 
 class LumoErrorCode(str, Enum):
-    """Non-negotiable transparent error codes (Section 6, 7, 8, 9)."""
+    """Non-negotiable transparent error codes."""
     MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED"
     AI_SERVICE_UNAVAILABLE = "AI_SERVICE_UNAVAILABLE"
     SEARCH_UNAVAILABLE = "SEARCH_UNAVAILABLE"
@@ -33,12 +24,17 @@ class LumoErrorCode(str, Enum):
 
 
 class InferenceBackendType(str, Enum):
-    """Supported self-hosted inference runtimes (Section 6). External hosted APIs are forbidden."""
+    """Supported LUMO inference backends (NVIDIA NIM shared model + self-hosted runtimes)."""
+    NVIDIA_NIM = "nvidia_nim"
     LLAMA_CPP = "llama.cpp"
     VLLM = "vllm"
     OLLAMA_LOCAL = "ollama"
     UNCONFIGURED = "unconfigured"
 
+
+APPROVED_NVIDIA_HOSTS = frozenset({
+    "integrate.api.nvidia.com",
+})
 
 FORBIDDEN_EXTERNAL_HOSTS = frozenset({
     "api.openai.com",
@@ -87,13 +83,13 @@ class MemoryConsentContext(BaseModel):
     memory_enabled: bool = True
     consent_granted: bool = False
     retention_days: int = 90
-    allow_training_use: bool = False  # Always False unless explicit opt-in (Rule 14)
+    allow_training_use: bool = False
 
 
 class MemoryRecordContract(BaseModel):
     memory_id: str
     user_id: str
-    memory_type: str  # episodic | semantic | procedural | working
+    memory_type: str
     content: str
     importance_score: float = Field(ge=0.0, le=1.0, default=0.5)
     decay_factor: float = Field(ge=0.0, le=1.0, default=1.0)
@@ -123,12 +119,13 @@ class InferenceRequestContract(BaseModel):
     request_id: str
     model_id: str
     messages: List[Dict[str, str]]
-    max_tokens: int = Field(default=1024, ge=1, le=32768)
-    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    max_tokens: Optional[int] = Field(default=1024, ge=1, le=131072)
+    temperature: float = Field(default=1.0, ge=0.0, le=2.0)
     top_p: float = Field(default=0.95, ge=0.0, le=1.0)
+    enable_thinking: bool = True
     stream: bool = False
     stop_sequences: List[str] = Field(default_factory=list)
-    timeout_seconds: float = 60.0
+    timeout_seconds: float = 180.0
 
 
 class InferenceResponseContract(BaseModel):
@@ -136,6 +133,7 @@ class InferenceResponseContract(BaseModel):
     model_id: str
     backend: InferenceBackendType
     content: str
+    reasoning_content: str = ""
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
@@ -157,7 +155,7 @@ class AgentToolPermissionContract(BaseModel):
 
 @runtime_checkable
 class SelfHostedInferenceProvider(Protocol):
-    """Protocol implemented by LUMO's self-hosted inference client (`llama.cpp` / `vLLM` / `Ollama`)."""
+    """Protocol implemented by LUMO's inference client (NVIDIA NIM / llama.cpp / vLLM / Ollama)."""
     def check_health(self) -> Dict[str, Any]: ...
     def generate(self, request: InferenceRequestContract) -> InferenceResponseContract: ...
     def stream_generate(self, request: InferenceRequestContract) -> AsyncIterator[str]: ...

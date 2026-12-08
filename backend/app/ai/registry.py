@@ -1,258 +1,478 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 import os
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
-DEFAULT_MODEL_SLUG = "lumo-pro"
+OFFICIAL_LUMO_MODEL_IDS: Tuple[str, ...] = (
+    "lumo-lite",
+    "lumo-pro",
+    "lumo-pro-ultra",
+    "lumo-argon-ultra",
+)
 
-# Legacy / convenience aliases -> canonical LUMO model slug
-MODEL_ALIASES: Dict[str, str] = {
-    "auto": "lumo-pro",
-    "default": "lumo-pro",
-    "lite": "lumo-lite",
-    "fast": "lumo-lite",
-    "lumo-fast": "lumo-lite",
-    "pro": "lumo-pro",
-    "balanced": "lumo-pro",
-    "ultra": "lumo-pro-ultra",
-    "deep": "lumo-pro-ultra",
-    "max": "lumo-max",
-    "flagship": "lumo-max",
-    "lumo-argon-ultra": "lumo-max",
-    "argon-ultra": "lumo-max",
-}
+NVIDIA_DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
+NVIDIA_DEFAULT_MODEL_ID = "nvidia/nemotron-3-ultra-550b-a55b"
 
+SHARED_DISCLOSURE = (
+    "All four official LUMO tiers share NVIDIA Nemotron 3 Ultra 550B "
+    "(nvidia/nemotron-3-ultra-550b-a55b) via NVIDIA OpenAI-compatible API, "
+    "with distinct tier-level token budgets, thinking depth, and continuation policies."
+)
 
-@dataclass(frozen=True)
-class ModelProfile:
-    id: str
-    display_name: str
-    tier: str
-    badge: str
-    description: str
-    context_window: int
-    max_output_tokens: int
-    default_thinking_mode: str
-    allowed_thinking_modes: List[str] = field(default_factory=list)
-    supports_vision: bool = True
-    supports_tools: bool = True
-    supports_streaming: bool = True
-    # Provider-specific upstream model IDs (overridable via env vars)
-    upstream_map: Dict[str, str] = field(default_factory=dict)
-    est_cost_per_1m_input_usd: float = 0.0
-    est_cost_per_1m_output_usd: float = 0.0
+FORBIDDEN_EXTERNAL_HOSTS = frozenset({
+    "api.openai.com",
+    "generativelanguage.googleapis.com",
+    "api.anthropic.com",
+    "api.groq.com",
+    "openrouter.ai",
+    "api.together.xyz",
+    "api.cohere.ai",
+    "api.mistral.ai",
+})
 
-    def to_dict(self) -> Dict[str, Any]:
-        data = asdict(self)
-        data["slug"] = self.id
-        data["displayName"] = self.display_name
-        data["maxOutputTokens"] = self.max_output_tokens
-        data["allowedThinkingModes"] = list(self.allowed_thinking_modes)
-        return data
+APPROVED_PROVIDER_HOSTS = frozenset({
+    "integrate.api.nvidia.com",
+})
 
 
-LUMO_OFFICIAL_MODELS: List[ModelProfile] = [
-    ModelProfile(
-        id="lumo-lite",
-        display_name="LUMO Lite",
-        tier="lite",
-        badge="Fast",
-        description="Ultra-low-latency model for quick everyday answers, summaries, and Hinglish chat.",
-        context_window=131072,
-        max_output_tokens=8192,
-        default_thinking_mode="fast",
-        allowed_thinking_modes=["fast", "balanced"],
-        supports_vision=True,
-        supports_tools=True,
-        upstream_map={
-            "google": "gemini-3.5-flash-lite",
-            "groq": "openai/gpt-oss-20b",
-            "openrouter": "openrouter/free",
-            "vllm": "lumo-lite",
-            "llamacpp": "lumo-lite",
-            "ollama": "qwen2.5:7b",
-            "openai": "gemini-3.5-flash-lite",
-        },
-        est_cost_per_1m_input_usd=0.0,
-        est_cost_per_1m_output_usd=0.0,
-    ),
-    ModelProfile(
-        id="lumo-pro",
-        display_name="LUMO Pro",
-        tier="pro",
-        badge="Balanced",
-        description="Balanced flagship for coding, long-form writing, Hinglish, and multimodal vision.",
-        context_window=1048576,
-        max_output_tokens=16384,
-        default_thinking_mode="balanced",
-        allowed_thinking_modes=["fast", "balanced", "deep"],
-        supports_vision=True,
-        supports_tools=True,
-        upstream_map={
-            "google": "gemini-3.8-flash",
-            "groq": "qwen/qwen3.8-27b",
-            "openrouter": "openrouter/free",
-            "vllm": "lumo-pro",
-            "llamacpp": "lumo-pro",
-            "ollama": "qwen2.5-coder:14b",
-            "openai": "gemini-3.8-flash",
-        },
-        est_cost_per_1m_input_usd=0.0,
-        est_cost_per_1m_output_usd=0.0,
-    ),
-    ModelProfile(
-        id="lumo-pro-ultra",
-        display_name="LUMO Pro Ultra",
-        tier="ultra",
-        badge="Deep",
-        description="Extended multi-step reasoning for full-stack architecture, repo audits, and AI Council.",
-        context_window=1048576,
-        max_output_tokens=32768,
-        default_thinking_mode="deep",
-        allowed_thinking_modes=["balanced", "deep", "high"],
-        supports_vision=True,
-        supports_tools=True,
-        upstream_map={
-            "google": "gemini-4-hydrogen",
-            "groq": "openai/gpt-oss-120b",
-            "openrouter": "openrouter/free",
-            "vllm": "lumo-pro-ultra",
-            "llamacpp": "lumo-pro-ultra",
-            "ollama": "qwen2.5-coder:32b",
-            "openai": "gemini-4-hydrogen",
-        },
-        est_cost_per_1m_input_usd=0.0,
-        est_cost_per_1m_output_usd=0.0,
-    ),
-    ModelProfile(
-        id="lumo-max",
-        display_name="LUMO Max",
-        tier="max",
-        badge="Flagship",
-        description="Maximum-precision long-form synthesis, deep research, and complex systems engineering.",
-        context_window=1048576,
-        max_output_tokens=65536,
-        default_thinking_mode="high",
-        allowed_thinking_modes=["deep", "high"],
-        supports_vision=True,
-        supports_tools=True,
-        upstream_map={
-            "google": "gemini-4-neon",
-            "groq": "openai/gpt-oss-120b",
-            "openrouter": "openrouter/free",
-            "vllm": "lumo-max",
-            "llamacpp": "lumo-max",
-            "ollama": "llama3.3:70b",
-            "openai": "gemini-4-neon",
-        },
-        est_cost_per_1m_input_usd=0.0,
-        est_cost_per_1m_output_usd=0.0,
-    ),
-]
-
-MODEL_REGISTRY: Dict[str, ModelProfile] = {m.id: m for m in LUMO_OFFICIAL_MODELS}
-OFFICIAL_MODELS = MODEL_REGISTRY
-
-# Per-tier environment overrides (highest precedence)
-_TIER_ENV_KEYS: Dict[str, str] = {
-    "lumo-lite": "LUMO_MODEL_MAP_LITE",
-    "lumo-pro": "LUMO_MODEL_MAP_PRO",
-    "lumo-pro-ultra": "LUMO_MODEL_MAP_ULTRA",
-    "lumo-max": "LUMO_MODEL_MAP_MAX",
-}
-
-_PROVIDER_TIER_ENV_PREFIX: Dict[str, str] = {
-    "google": "LUMO_GOOGLE_MODEL",
-    "groq": "LUMO_GROQ_MODEL",
-    "openrouter": "LUMO_OPENROUTER_MODEL",
-    "custom": "LUMO_CUSTOM_MODEL",
-}
+def _validate_inference_url(url: str) -> bool:
+    """Allows approved NVIDIA NIM endpoint and self-hosted endpoints; blocks forbidden hosts."""
+    if not url:
+        return False
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    if not host:
+        return False
+    if host in APPROVED_PROVIDER_HOSTS:
+        return True
+    for forbidden in FORBIDDEN_EXTERNAL_HOSTS:
+        if host == forbidden or host.endswith(f".{forbidden}"):
+            return False
+    return True
 
 
-def normalize_model_slug(slug: Optional[str]) -> str:
-    raw = (slug or "").strip().lower()
-    if not raw:
-        return DEFAULT_MODEL_SLUG
-    if raw in MODEL_REGISTRY:
-        return raw
-    if raw in MODEL_ALIASES:
-        return MODEL_ALIASES[raw]
-    # Preserve explicit provider model IDs (e.g. "gemini-3.8-flash" or "openai/gpt-oss-120b")
-    return raw
+def _validate_self_hosted_url(url: str) -> bool:
+    """Backward-compatible alias used by legacy callers."""
+    return _validate_inference_url(url)
 
 
-def get_model_profile(slug: Optional[str]) -> ModelProfile:
-    canonical = normalize_model_slug(slug)
-    return MODEL_REGISTRY.get(canonical, MODEL_REGISTRY[DEFAULT_MODEL_SLUG])
-
-
-def list_model_profiles() -> List[Dict[str, Any]]:
-    return [m.to_dict() for m in LUMO_OFFICIAL_MODELS]
-
-
-def resolve_upstream_model(slug: Optional[str], provider_name: str) -> str:
-    """
-    Translates a LUMO canonical slug (e.g. `lumo-pro`) into the exact upstream model ID
-    for the active provider (`google`, `groq`, `openrouter`, `vllm`, `ollama`, `llamacpp`).
-    """
-    raw = (slug or "").strip()
-    canonical = normalize_model_slug(raw)
-    prov = (provider_name or "openai").strip().lower()
-
-    # If the caller explicitly passed a non-LUMO upstream ID, pass it through unchanged
-    if raw and canonical not in MODEL_REGISTRY and not raw.lower().startswith("lumo-"):
-        return raw
-
-    profile = get_model_profile(canonical)
-    tier_suffix = profile.tier.upper()
-
-    # 1. Provider + Tier specific env override (e.g. LUMO_GOOGLE_MODEL_PRO=gemini-3.8-flash)
-    prefix = _PROVIDER_TIER_ENV_PREFIX.get(prov)
-    if prefix:
-        env_val = os.getenv(f"{prefix}_{tier_suffix}", "").strip()
-        if env_val:
-            return env_val
-        env_default = os.getenv(prefix, "").strip()
-        if env_default:
-            return env_default
-
-    # 2. Global tier override (e.g. LUMO_MODEL_MAP_PRO=qwen2.5-coder:14b)
-    global_tier_key = _TIER_ENV_KEYS.get(profile.id)
-    if global_tier_key:
-        global_val = os.getenv(global_tier_key, "").strip()
-        if global_val:
-            return global_val
-
-    # 3. Single custom default model override for self-hosted servers
-    if prov in ("custom", "vllm", "ollama", "llamacpp", "openai"):
-        custom_default = os.getenv("LUMO_INFERENCE_MODEL", "").strip()
-        if custom_default:
-            return custom_default
-
-    # 4. Built-in verified provider mapping
-    return profile.upstream_map.get(prov) or profile.upstream_map.get("openai") or profile.id
-
-
-def resolve_reasoning_effort(thinking_mode: Optional[str], provider_name: str) -> Optional[str]:
-    """Maps LUMO thinking modes to OpenAI-compatible `reasoning_effort` safely."""
-    mode = (thinking_mode or "").strip().lower()
-    prov = (provider_name or "").strip().lower()
-    if prov not in ("google", "groq", "openai"):
+def _parse_optional_positive_int(raw: str) -> Optional[int]:
+    val = (raw or "").strip()
+    if not val:
         return None
-    if mode in ("fast", "low", "instant"):
-        return "low"
-    if mode in ("balanced", "standard", "medium"):
-        return "medium"
-    if mode in ("deep", "high", "max"):
-        return "high"
-    return None
+    try:
+        parsed = int(val)
+        return parsed if parsed > 0 else None
+    except ValueError:
+        return None
 
 
-def get_registry_summary() -> Dict[str, Any]:
-    return {
-        "default_model": DEFAULT_MODEL_SLUG,
-        "count": len(LUMO_OFFICIAL_MODELS),
-        "aliases": dict(MODEL_ALIASES),
-        "models": list_model_profiles(),
-    }
+@dataclass
+class AIModelConfig:
+    slug: str
+    display_name: str
+    provider_type: str
+    base_url: str
+    context_window: int
+    supports_vision: bool
+    supports_tools: bool
+    is_default: bool = False
+    power_tier: int = 2
+    max_output_tokens: int = 4096
+    enforce_tier_output_cap: bool = True
+    target_lines: int = 1500
+    allowed_thinking_modes: List[str] = field(default_factory=lambda: ["fast", "standard", "high"])
+    default_thinking_mode: str = "standard"
+    default_temperature: float = 1.0
+    default_top_p: float = 0.95
+    enable_thinking: bool = True
+    upstream_model_id: str = NVIDIA_DEFAULT_MODEL_ID
+    checkpoint_mapping: str = NVIDIA_DEFAULT_MODEL_ID
+    model_version: str = "3.0-ultra"
+    supported_tasks: List[str] = field(default_factory=lambda: ["chat", "code", "reasoning"])
+    hardware_requirements: str = "NVIDIA NIM API (Server-side managed)"
+    usage_limits: str = "Tier token budget enforced"
+    unlimited_product_mode: bool = False
+    supports_chunk_continuation: bool = False
+    is_official_profile: bool = False
+    shared_checkpoint_disclosure: str = SHARED_DISCLOSURE
+    badge: str = "Standard"
+    description: str = "LUMO AI model profile."
+    quantization: str = "FP8"
+    license_spdx: str = "NVIDIA-Open-Model"
+    commercial_use_allowed: bool = True
+    is_third_party_open_weight: bool = True
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def resolve_upstream_model(self) -> str:
+        if self.provider_type == "nvidia_nim":
+            return os.getenv("NVIDIA_MODEL_ID", self.upstream_model_id).strip() or NVIDIA_DEFAULT_MODEL_ID
+        return self.upstream_model_id or self.slug
+
+    def resolve_max_tokens(self, requested_max_tokens: Optional[int] = None) -> Optional[int]:
+        """
+        Enforces exact 4-tier LUMO output policy:
+          - LUMO Lite: 512 tokens
+          - LUMO Pro: 4,096 tokens
+          - LUMO Pro Ultra: 16,384 tokens
+          - LUMO Argon Ultra: No artificial LUMO tier cap (uses NVIDIA provider max or explicit override)
+        """
+        if self.enforce_tier_output_cap:
+            if requested_max_tokens is not None and requested_max_tokens > 0:
+                return min(int(requested_max_tokens), self.max_output_tokens)
+            return self.max_output_tokens
+
+        if requested_max_tokens is not None and requested_max_tokens > 0:
+            return int(requested_max_tokens)
+        return _parse_optional_positive_int(os.getenv("NVIDIA_ARGON_MAX_TOKENS", ""))
+
+    def get_availability_status(self) -> Dict[str, Any]:
+        """Reports honest runtime configuration status without leaking secrets."""
+        if self.base_url and not _validate_inference_url(self.base_url):
+            return {
+                "available": False,
+                "status": "SECURITY_BLOCKED",
+                "reason": "Unapproved external AI provider endpoint blocked by LUMO policy.",
+            }
+
+        has_nvidia_key = bool(os.getenv("NVIDIA_API_KEY", "").strip())
+        if self.provider_type == "nvidia_nim" and has_nvidia_key:
+            return {
+                "available": True,
+                "status": "CONFIGURED",
+                "provider_type": "nvidia_nim",
+                "upstream_model": self.resolve_upstream_model(),
+            }
+
+        weights_path = os.getenv("LUMO_MODEL_WEIGHTS_PATH", "").strip()
+        has_weights_file = bool(weights_path and Path(weights_path).is_file())
+        has_env_url = bool(
+            os.getenv("LUMO_LLAMA_CPP_URL")
+            or os.getenv("LUMO_VLLM_URL")
+            or os.getenv("LUMO_OLLAMA_URL")
+            or os.getenv("LUMO_INFERENCE_URL")
+            or os.getenv("LUMO_INFERENCE_BASE_URL")
+        )
+
+        if has_env_url or has_weights_file:
+            return {
+                "available": True,
+                "status": "CONFIGURED",
+                "provider_type": self.provider_type,
+                "weights_file_detected": has_weights_file,
+            }
+
+        return {
+            "available": False,
+            "status": "MODEL_NOT_CONFIGURED",
+            "reason": (
+                "Set NVIDIA_API_KEY in backend environment variables (or configure a "
+                "self-hosted inference URL) to enable LUMO inference."
+            ),
+        }
+
+    def to_public_dict(self) -> Dict[str, Any]:
+        """Safe public representation for Frontend Model Selector & /v1/models."""
+        availability = self.get_availability_status()
+        return {
+            "id": self.slug,
+            "slug": self.slug,
+            "displayName": self.display_name,
+            "badge": self.badge,
+            "description": self.description,
+            "provider_type": self.provider_type,
+            "upstreamModelId": self.resolve_upstream_model(),
+            "context_window": self.context_window,
+            "contextWindowLabel": f"{self.context_window // 1024}K context",
+            "maxOutputTokens": self.max_output_tokens,
+            "enforceTierOutputCap": self.enforce_tier_output_cap,
+            "targetLines": self.target_lines,
+            "powerTier": self.power_tier,
+            "supportsVision": self.supports_vision,
+            "supportsTools": self.supports_tools,
+            "supportsChunkContinuation": self.supports_chunk_continuation,
+            "unlimitedProductMode": self.unlimited_product_mode,
+            "allowedThinkingModes": self.allowed_thinking_modes,
+            "defaultThinkingMode": self.default_thinking_mode,
+            "supportedTasks": self.supported_tasks,
+            "hardwareRequirements": self.hardware_requirements,
+            "usageLimits": self.usage_limits,
+            "quantization": self.quantization,
+            "checkpointMapping": self.checkpoint_mapping,
+            "licenseSpdx": self.license_spdx,
+            "commercialUseAllowed": self.commercial_use_allowed,
+            "isThirdPartyOpenWeight": self.is_third_party_open_weight,
+            "isOfficialProfile": self.is_official_profile,
+            "sharedCheckpointDisclosure": self.shared_checkpoint_disclosure,
+            "available": availability["available"],
+            "availabilityStatus": availability["status"],
+        }
+
+
+class ModelRegistry:
+    def __init__(self) -> None:
+        nvidia_url = os.getenv("NVIDIA_API_BASE_URL", NVIDIA_DEFAULT_BASE_URL).strip() or NVIDIA_DEFAULT_BASE_URL
+        nvidia_model = os.getenv("NVIDIA_MODEL_ID", NVIDIA_DEFAULT_MODEL_ID).strip() or NVIDIA_DEFAULT_MODEL_ID
+
+        llama_url = (
+            os.getenv("LUMO_LLAMA_CPP_URL")
+            or os.getenv("LUMO_INFERENCE_URL")
+            or "http://localhost:8080/v1"
+        )
+        vllm_url = (
+            os.getenv("LUMO_VLLM_URL")
+            or os.getenv("LUMO_INFERENCE_URL")
+            or "http://localhost:8001/v1"
+        )
+        ollama_url = os.getenv("LUMO_OLLAMA_URL") or "http://localhost:11434"
+
+        self._models: Dict[str, AIModelConfig] = {
+            "lumo-lite": AIModelConfig(
+                slug="lumo-lite",
+                display_name="LUMO Lite",
+                provider_type="nvidia_nim",
+                base_url=nvidia_url,
+                context_window=131072,
+                supports_vision=False,
+                supports_tools=True,
+                is_default=False,
+                power_tier=1,
+                max_output_tokens=512,
+                enforce_tier_output_cap=True,
+                target_lines=60,
+                allowed_thinking_modes=["fast", "standard"],
+                default_thinking_mode="fast",
+                default_temperature=1.0,
+                default_top_p=0.95,
+                enable_thinking=True,
+                upstream_model_id=nvidia_model,
+                checkpoint_mapping=nvidia_model,
+                model_version="3.0-lite",
+                supported_tasks=["greetings", "quick-qa", "basic-coding", "concise-help"],
+                hardware_requirements="NVIDIA NIM API (Shared Nemotron 3 Ultra 550B)",
+                usage_limits="Max 512 output tokens (~60 lines of code target)",
+                unlimited_product_mode=False,
+                supports_chunk_continuation=False,
+                is_official_profile=True,
+                badge="Fast • 512 tok",
+                description="Fast, concise responses for everyday questions and basic coding (max 512 tokens).",
+            ),
+            "lumo-pro": AIModelConfig(
+                slug="lumo-pro",
+                display_name="LUMO Pro",
+                provider_type="nvidia_nim",
+                base_url=nvidia_url,
+                context_window=131072,
+                supports_vision=False,
+                supports_tools=True,
+                is_default=False,
+                power_tier=2,
+                max_output_tokens=4096,
+                enforce_tier_output_cap=True,
+                target_lines=1500,
+                allowed_thinking_modes=["fast", "balanced", "standard", "deep", "high"],
+                default_thinking_mode="standard",
+                default_temperature=1.0,
+                default_top_p=0.95,
+                enable_thinking=True,
+                upstream_model_id=nvidia_model,
+                checkpoint_mapping=nvidia_model,
+                model_version="3.0-pro",
+                supported_tasks=["chat", "coding", "debugging", "technical-analysis", "reasoning"],
+                hardware_requirements="NVIDIA NIM API (Shared Nemotron 3 Ultra 550B)",
+                usage_limits="Max 4,096 output tokens (~1,500 lines of code target)",
+                unlimited_product_mode=False,
+                supports_chunk_continuation=False,
+                is_official_profile=True,
+                badge="Recommended • 4K tok",
+                description="Advanced coding, debugging, explanations, and longer reasoning (max 4,096 tokens).",
+            ),
+            "lumo-pro-ultra": AIModelConfig(
+                slug="lumo-pro-ultra",
+                display_name="LUMO Pro Ultra",
+                provider_type="nvidia_nim",
+                base_url=nvidia_url,
+                context_window=131072,
+                supports_vision=False,
+                supports_tools=True,
+                is_default=False,
+                power_tier=3,
+                max_output_tokens=16384,
+                enforce_tier_output_cap=True,
+                target_lines=5000,
+                allowed_thinking_modes=["balanced", "standard", "deep", "high"],
+                default_thinking_mode="high",
+                default_temperature=1.0,
+                default_top_p=0.95,
+                enable_thinking=True,
+                upstream_model_id=nvidia_model,
+                checkpoint_mapping=nvidia_model,
+                model_version="3.0-pro-ultra",
+                supported_tasks=["deep-reasoning", "architecture", "advanced-coding", "large-code-generation"],
+                hardware_requirements="NVIDIA NIM API (Shared Nemotron 3 Ultra 550B)",
+                usage_limits="Max 16,384 output tokens (~5,000 lines of code target)",
+                unlimited_product_mode=False,
+                supports_chunk_continuation=True,
+                is_official_profile=True,
+                badge="Deep • 16K tok",
+                description="Complex programming, multi-step reasoning, and large code generation (max 16,384 tokens).",
+            ),
+            "lumo-argon-ultra": AIModelConfig(
+                slug="lumo-argon-ultra",
+                display_name="LUMO Argon Ultra",
+                provider_type="nvidia_nim",
+                base_url=nvidia_url,
+                context_window=131072,
+                supports_vision=False,
+                supports_tools=True,
+                is_default=False,
+                power_tier=4,
+                max_output_tokens=32768,
+                enforce_tier_output_cap=False,
+                target_lines=14500,
+                allowed_thinking_modes=["deep", "high"],
+                default_thinking_mode="high",
+                default_temperature=1.0,
+                default_top_p=0.95,
+                enable_thinking=True,
+                upstream_model_id=nvidia_model,
+                checkpoint_mapping=nvidia_model,
+                model_version="3.0-argon-ultra",
+                supported_tasks=["multi-stage-projects", "long-form-generation", "controlled-continuation", "deep-reasoning"],
+                hardware_requirements="NVIDIA NIM API (Shared Nemotron 3 Ultra 550B + Continuation)",
+                usage_limits="Provider maximum output capacity + controlled continuation (no artificial LUMO cap)",
+                unlimited_product_mode=True,
+                supports_chunk_continuation=True,
+                is_official_profile=True,
+                badge="Flagship • Max Capacity",
+                description="Highest generation capacity with controlled continuation and no artificial LUMO output cap.",
+            ),
+            "lumo-7b-instruct": AIModelConfig(
+                slug="lumo-7b-instruct",
+                display_name="LUMO 7B Instruct",
+                provider_type="vllm",
+                base_url=vllm_url,
+                context_window=32768,
+                supports_vision=False,
+                supports_tools=True,
+                is_default=True,
+                power_tier=2,
+                max_output_tokens=4096,
+                target_lines=1500,
+                upstream_model_id="lumo-7b-instruct",
+                checkpoint_mapping="Qwen2.5-7B-Instruct-GGUF",
+                badge="Core",
+                description="General-purpose self-hosted 7B instruct checkpoint.",
+            ),
+            "lumo-coder-14b": AIModelConfig(
+                slug="lumo-coder-14b",
+                display_name="LUMO Coder 14B",
+                provider_type="vllm",
+                base_url=vllm_url,
+                context_window=65536,
+                supports_vision=False,
+                supports_tools=True,
+                is_default=False,
+                power_tier=3,
+                max_output_tokens=8192,
+                target_lines=3000,
+                upstream_model_id="lumo-coder-14b",
+                checkpoint_mapping="Qwen2.5-Coder-14B-Instruct",
+                supported_tasks=["code", "debugging", "refactoring"],
+                badge="Code",
+                description="Specialized self-hosted 14B coding model.",
+            ),
+            "lumo-vision-7b": AIModelConfig(
+                slug="lumo-vision-7b",
+                display_name="LUMO Vision 7B",
+                provider_type="vllm",
+                base_url=vllm_url,
+                context_window=16384,
+                supports_vision=True,
+                supports_tools=False,
+                is_default=False,
+                power_tier=2,
+                max_output_tokens=2048,
+                target_lines=800,
+                upstream_model_id="lumo-vision-7b",
+                checkpoint_mapping="Qwen2.5-VL-7B-Instruct",
+                supported_tasks=["vision", "ocr", "document-understanding"],
+                badge="Vision",
+                description="Self-hosted multimodal vision-language checkpoint.",
+            ),
+            "lumo-local-llama3": AIModelConfig(
+                slug="lumo-local-llama3",
+                display_name="LUMO Local Llama 3",
+                provider_type="ollama",
+                base_url=ollama_url,
+                context_window=8192,
+                supports_vision=False,
+                supports_tools=True,
+                is_default=False,
+                power_tier=1,
+                max_output_tokens=2048,
+                target_lines=800,
+                upstream_model_id="lumo-local-llama3",
+                checkpoint_mapping="Meta-Llama-3.1-8B-Instruct",
+                license_spdx="Llama-3.1-Community",
+                badge="Local Dev",
+                description="Optional local development profile via Ollama.",
+            ),
+        }
+
+        self._aliases: Dict[str, str] = {
+            "lumo-max": "lumo-argon-ultra",
+            "argon-ultra": "lumo-argon-ultra",
+        }
+
+    def get_model(self, slug: str) -> AIModelConfig:
+        clean = (slug or "").strip().lower()
+        clean = self._aliases.get(clean, clean)
+        if clean not in self._models:
+            raise ValueError(f"Model '{slug}' not found in registry.")
+        return self._models[clean]
+
+    def list_models(self) -> List[AIModelConfig]:
+        return list(self._models.values())
+
+    def list_official_profiles(self) -> List[AIModelConfig]:
+        return [self._models[k] for k in OFFICIAL_LUMO_MODEL_IDS]
+
+    def list_public_profiles(self, official_only: bool = True) -> List[Dict[str, Any]]:
+        source = self.list_official_profiles() if official_only else self.list_models()
+        return [m.to_public_dict() for m in source]
+
+    def resolve_thinking_mode(self, slug: str, requested_mode: Optional[str]) -> str:
+        model = self.get_model(slug)
+        clean_mode = (requested_mode or "").strip().lower()
+        if clean_mode in model.allowed_thinking_modes:
+            return clean_mode
+        return model.default_thinking_mode
+
+    def resolve_max_tokens(self, slug: str, requested_max_tokens: Optional[int] = None) -> Optional[int]:
+        return self.get_model(slug).resolve_max_tokens(requested_max_tokens)
+
+    def select_model_for_task(self, task: str) -> AIModelConfig:
+        clean_task = (task or "").strip().lower()
+        for profile in self.list_official_profiles():
+            if clean_task in profile.supported_tasks:
+                return profile
+        return self._models["lumo-pro"]
+
+    def get_default_model(self) -> AIModelConfig:
+        env_default = os.getenv("LUMO_DEFAULT_MODEL_SLUG", "").strip().lower()
+        env_default = self._aliases.get(env_default, env_default)
+        if env_default and env_default in self._models:
+            return self._models[env_default]
+        for m in self._models.values():
+            if m.is_default:
+                return m
+        return self._models["lumo-7b-instruct"]
+
+
+model_registry = ModelRegistry()

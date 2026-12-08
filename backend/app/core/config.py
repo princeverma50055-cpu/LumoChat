@@ -38,11 +38,24 @@ class LumoSettings(BaseSettings):
     SESSION_TTL_SECONDS: int = Field(default=604800)
     MAX_REQUEST_BODY_BYTES: int = Field(default=20_971_520)
 
+    # NVIDIA NIM Shared Inference (Nemotron 3 Ultra 550B across all 4 LUMO tiers)
+    NVIDIA_API_KEY: str = Field(default="")
+    NVIDIA_API_BASE_URL: str = Field(default="https://integrate.api.nvidia.com/v1")
+    NVIDIA_MODEL_ID: str = Field(default="nvidia/nemotron-3-ultra-550b-a55b")
+    NVIDIA_DEFAULT_TEMPERATURE: float = Field(default=1.0)
+    NVIDIA_DEFAULT_TOP_P: float = Field(default=0.95)
+    NVIDIA_ENABLE_THINKING: bool = Field(default=True)
+    NVIDIA_REQUEST_TIMEOUT_SECONDS: float = Field(default=180.0)
+    NVIDIA_ARGON_MAX_TOKENS: str = Field(default="")
+    NVIDIA_ARGON_MAX_CONTINUATIONS: int = Field(default=6)
+
     # Self-Hosted Inference & Tools
     LUMO_INFERENCE_BACKEND: str = Field(default="unconfigured")
     LUMO_INFERENCE_BASE_URL: str = Field(default="")
     LUMO_INFERENCE_API_KEY: str = Field(default="")
-    LUMO_INFERENCE_ALLOWED_HOSTS: str = Field(default="localhost,127.0.0.1,vllm,ollama,llama-cpp")
+    LUMO_INFERENCE_ALLOWED_HOSTS: str = Field(
+        default="localhost,127.0.0.1,vllm,ollama,llama-cpp,integrate.api.nvidia.com"
+    )
     LUMO_DEFAULT_MODEL_ID: str = Field(default="lumo-pro")
     LUMO_EMBEDDING_URL: str = Field(default="")
     LUMO_SEARXNG_URL: str = Field(default="")
@@ -64,6 +77,10 @@ class LumoSettings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT.strip().lower() == "production"
+
+    @property
+    def nvidia_configured(self) -> bool:
+        return bool(self.NVIDIA_API_KEY.strip())
 
     @property
     def cors_origins_list(self) -> List[str]:

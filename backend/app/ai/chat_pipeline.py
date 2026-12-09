@@ -11,6 +11,7 @@ from app.ai.client import InferenceConfigurationError, ai_client
 from app.ai.cognitive_pipeline import ThinkTagStreamFilter
 from app.ai.context_compression import estimate_messages_tokens
 from app.ai.hybrid_router import DEFAULT_TIER_PROFILES, RoutingPolicy, hybrid_router
+from app.ai.long_form import ArgonContinuationController
 from app.ai.long_term_memory import long_term_memory
 from app.ai.prompt_firewall import FirewallPolicy, prompt_firewall
 from app.ai.registry import model_registry
@@ -302,19 +303,15 @@ class UnifiedChatPipeline:
                     "error": (
                         f"MODEL_NOT_CONFIGURED — Pipeline verified prompt ({vault_token_count} PII redacted), "
                         f"recalled {len(recalled_memories)} memory item(s), and routed to '{chosen_slug}' "
-                        f"({chosen_thinking}), but no self-hosted LLM (LUMO_INFERENCE_BASE_URL) is connected."
+                        f"({chosen_thinking}), but neither NVIDIA_API_KEY nor LUMO_INFERENCE_BASE_URL is configured."
                     ),
                 },
             }
             return
 
         # =====================================================================
-        # STAGE 4: STREAMING LLM EXECUTION + CIRCUIT FAILOVER + PII REHYDRATION
+        # STAGE 4: SHARED NVIDIA NEMOTRON STREAMING + THINKING + CONTINUATION
         # =====================================================================
-        backend = ai_client.resolve_backend_type()
-        endpoint_url = ai_client._resolve_chat_completions_url(backend)
-        http_client = ai_client._get_async_http()
-
         candidates_to_try = [chosen_slug] + [
             m for m in fallback_chain if m != chosen_slug
         ]
@@ -339,7 +336,7 @@ class UnifiedChatPipeline:
             sys_parts = [
                 f"You are LUMO AI ({model.display_name}, Founder: Prince Verma, ProjectX Hub).",
                 f"Thinking Mode: {chosen_thinking.upper()}.",
-                "Match the user's language (English or Hinglish) and deliver accurate, structured responses.",
+                "Keep internal reasoning separate from the final answer. Match the user's language (English or Hinglish).",
             ]
             if vault_token_count > 0:
                 sys_parts.append(
@@ -352,76 +349,147 @@ class UnifiedChatPipeline:
                     + memory_prompt_block
                 )
 
-            messages: List[Dict[str, str]] = [
+            base_messages: List[Dict[str, str]] = [
                 {"role": "system", "content": "\n\n".join(sys_parts)}
             ]
-            messages.extend(safe_history)
-            messages.append({"role": "user", "content": sanitized_prompt})
+            base_messages.extend(safe_history)
+            base_messages.append({"role": "user", "content": sanitized_prompt})
 
             resolved_temp = (
                 float(temperature)
                 if temperature is not None
-                else (0.25 if chosen_thinking == "high" else (0.45 if chosen_thinking == "standard" else 0.6))
+                else float(getattr(model, "default_temperature", 1.0))
             )
+            resolved_top_p = float(getattr(model, "default_top_p", 0.95))
+            enable_thinking = bool(getattr(model, "enable_thinking", True))
+            token_budget = model.resolve_max_tokens(None)
+            supports_argon_cont = bool(
+                getattr(model, "unlimited_product_mode", False)
+                and getattr(model, "supports_chunk_continuation", False)
+            )
+            cont_ctrl = ArgonContinuationController(context_window_tokens=model.context_window)
 
-            payload = {
-                "model": model.slug,
-                "messages": messages,
-                "temperature": max(0.0, min(1.5, resolved_temp)),
-                "max_tokens": min(8192, model.max_output_tokens),
-                "stream": True,
-            }
-
-            think_filter = ThinkTagStreamFilter()
             collected: List[str] = []
+            reasoning_collected: List[str] = []
             t_attempt = time.perf_counter()
+            continuation_count = 0
+            finish_reason = "stop"
+            upstream_model = model.resolve_upstream_model()
 
             try:
-                async with http_client.stream(
-                    "POST", endpoint_url, json=payload, timeout=180.0
-                ) as resp:
-                    if resp.status_code >= 400:
-                        raise InferenceConfigurationError(
-                            LumoErrorCode.AI_SERVICE_UNAVAILABLE,
-                            f"Model '{model.slug}' upstream HTTP {resp.status_code}",
-                        )
-                    async for line in resp.aiter_lines():
-                        if ai_client.is_cancelled(req_id):
-                            break
-                        if not line or not line.startswith("data:"):
-                            continue
-                        data_str = line[5:].strip()
-                        if data_str == "[DONE]":
-                            break
-                        try:
-                            chunk = json.loads(data_str)
-                            delta = (
-                                ((chunk.get("choices") or [{}])[0].get("delta") or {}).get(
-                                    "content"
-                                )
-                                or ""
-                            )
-                            if delta:
-                                clean_delta = think_filter.feed(delta)
-                                if clean_delta:
-                                    collected.append(clean_delta)
-                                    yield {
-                                        "event": "token",
-                                        "data": {
-                                            "delta": clean_delta,
-                                            "model": model.slug,
-                                        },
-                                    }
-                        except json.JSONDecodeError:
-                            continue
+                current_messages = base_messages
+                part_idx = 0
+                while True:
+                    think_filter = ThinkTagStreamFilter()
+                    part_buf: List[str] = []
+                    part_finish = "stop"
 
-                tail = think_filter.flush()
-                if tail:
-                    collected.append(tail)
+                    async for evt in ai_client.stream_chat_events(
+                        model_config=model,
+                        messages=current_messages,
+                        temperature=resolved_temp,
+                        top_p=resolved_top_p,
+                        max_tokens=token_budget,
+                        enable_thinking=enable_thinking,
+                        request_id=req_id,
+                    ):
+                        etype = evt.get("type")
+                        if etype == "reasoning":
+                            r_delta = str(evt.get("delta") or "")
+                            if r_delta:
+                                reasoning_collected.append(r_delta)
+                                yield {
+                                    "event": "reasoning",
+                                    "data": {
+                                        "delta": r_delta,
+                                        "model": model.slug,
+                                        "request_id": req_id,
+                                        "part": part_idx + 1,
+                                    },
+                                }
+                        elif etype == "content":
+                            raw_delta = str(evt.get("delta") or "")
+                            if raw_delta:
+                                clean_delta = think_filter.feed(raw_delta)
+                                if clean_delta:
+                                    part_buf.append(clean_delta)
+                                    if part_idx == 0:
+                                        collected.append(clean_delta)
+                                        yield {
+                                            "event": "token",
+                                            "data": {
+                                                "delta": clean_delta,
+                                                "model": model.slug,
+                                                "request_id": req_id,
+                                                "part": part_idx + 1,
+                                            },
+                                        }
+                        elif etype == "finish":
+                            part_finish = str(evt.get("finish_reason") or "stop")
+                            upstream_model = str(evt.get("upstream_model") or upstream_model)
+
+                    tail = think_filter.flush()
+                    if tail:
+                        part_buf.append(tail)
+                        if part_idx == 0:
+                            collected.append(tail)
+                            yield {
+                                "event": "token",
+                                "data": {
+                                    "delta": tail,
+                                    "model": model.slug,
+                                    "request_id": req_id,
+                                    "part": part_idx + 1,
+                                },
+                            }
+
+                    finish_reason = part_finish
+                    if part_idx == 0:
+                        part_text = "".join(part_buf)
+                    else:
+                        part_text = cont_ctrl.sanitize_next_part("".join(collected), "".join(part_buf))
+                        if part_text:
+                            collected.append(part_text)
+                            yield {
+                                "event": "token",
+                                "data": {
+                                    "delta": part_text,
+                                    "model": model.slug,
+                                    "request_id": req_id,
+                                    "part": part_idx + 1,
+                                },
+                            }
+
+                    if not supports_argon_cont:
+                        break
+                    should_cont, next_status = cont_ctrl.should_continue(
+                        finish_reason=finish_reason,
+                        continuation_index=continuation_count,
+                        last_part_chars=len(part_text.strip()),
+                        cancelled=ai_client.is_cancelled(req_id),
+                    )
+                    if not should_cont:
+                        if next_status in ("continuation_limit", "cancelled"):
+                            finish_reason = next_status
+                        break
+
+                    continuation_count += 1
+                    part_idx += 1
                     yield {
-                        "event": "token",
-                        "data": {"delta": tail, "model": model.slug},
+                        "event": "continuation",
+                        "data": {
+                            "request_id": req_id,
+                            "model": model.slug,
+                            "part": part_idx + 1,
+                            "max_parts": cont_ctrl.max_continuations + 1,
+                            "reason": "length_truncated",
+                        },
                     }
+                    current_messages = cont_ctrl.build_continuation_messages(
+                        base_messages=base_messages,
+                        accumulated_text="".join(collected),
+                        part_number=part_idx + 1,
+                    )
 
                 attempt_ms = round((time.perf_counter() - t_attempt) * 1000.0, 2)
                 if cb:
@@ -447,7 +515,6 @@ class UnifiedChatPipeline:
                     except KeyError:
                         pass
 
-                # Store in semantic cache ONLY if zero PII tokens were vaulted
                 if use_auto and vault_token_count == 0 and raw_assistant_text:
                     active_pol = routing_policy or hybrid_router.default_policy
                     hybrid_router.store_semantic_cache(
@@ -460,10 +527,14 @@ class UnifiedChatPipeline:
                     "data": {
                         "request_id": req_id,
                         "selected_model": model.slug,
+                        "upstream_model": upstream_model,
                         "thinking_mode": chosen_thinking,
                         "cached": False,
                         "failover_used": attempt_idx > 0,
                         "tokens_restored": tokens_restored,
+                        "reasoning_chars": len("".join(reasoning_collected)),
+                        "continuation_count": continuation_count,
+                        "finish_reason": finish_reason,
                         "final_text": final_text,
                         "total_latency_ms": total_ms,
                     },
@@ -473,11 +544,17 @@ class UnifiedChatPipeline:
                     "data": {
                         "request_id": req_id,
                         "selected_model": model.slug,
+                        "upstream_model": upstream_model,
+                        "finish_reason": finish_reason,
+                        "continuation_count": continuation_count,
                         "total_latency_ms": total_ms,
                     },
                 }
                 return
 
+            except asyncio.CancelledError:
+                ai_client.cancel_request(req_id)
+                raise
             except Exception as exc:
                 last_err = str(exc)
                 if cb:

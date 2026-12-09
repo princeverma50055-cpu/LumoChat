@@ -1,334 +1,18 @@
+"""
+LUMO Long-Form & Argon Ultra Controlled Continuation Engine (Phase 2)
+"""
 from __future__ import annotations
-
-import logging
-import re
-import time
-from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple
-
-from app.ai.client import LumoAIClient, ai_client
-from app.ai.registry import NVIDIA_PROVIDER_CONTEXT_WINDOW, TierRoutingPolicy
-
-logger = logging.getLogger("lumo.ai.long_form")
-
-# Conservative character budget (~3.5 chars/token, leaving wide headroom inside 1M context)
-MAX_CONTEXT_CHARS = int(NVIDIA_PROVIDER_CONTEXT_WINDOW * 2.5)
-OVERLAP_BUFFER_CHARS = 280
-ANCHOR_TAIL_CHARS = 1800
-
-_FENCE_LINE_RE = re.compile(r"^\s*(`{3,}|~{3,})([A-Za-z0-9_+\-.]*)\s*$")
-
-
-def detect_open_code_fence(text: str) -> Optional[Tuple[str, str]]:
-    """
-    Scans Markdown fenced code blocks across `text`.
-    Returns `(fence_chars, language)` if a code block is currently unclosed at the end, else `None`.
-    """
-    open_fence: Optional[Tuple[str, str]] = None
-    for line in (text or "").splitlines():
-        m = _FENCE_LINE_RE.match(line)
-        if not m:
-            continue
-        fence_chars, lang = m.group(1), (m.group(2) or "").strip()
-        if open_fence is None:
-            open_fence = (fence_chars, lang)
-        elif fence_chars[0] == open_fence[0][0] and len(fence_chars) >= len(open_fence[0]) and not lang:
-            open_fence = None
-    return open_fence
-
-
-def deduplicate_continuation_prefix(
-    previous_text: str,
-    incoming_chunk: str,
-    inside_code_fence: bool = False,
-) -> str:
-    """
-    Prevents duplicate paragraphs, repeated trailing lines, or redundant opening code fences
-    when stitching continuation segments together.
-    """
-    if not previous_text or not incoming_chunk:
-        return incoming_chunk
-
-    candidate = incoming_chunk
-
-    # If previous segment ended inside an open code block and model repeated the opening fence, strip it
-    if inside_code_fence:
-        lines = candidate.splitlines(keepends=True)
-        if lines and _FENCE_LINE_RE.match(lines[0].strip()):
-            candidate = "".join(lines[1:])
-
-    # 1. Exact character-suffix / prefix overlap check (12..260 chars)
-    tail = previous_text[-OVERLAP_BUFFER_CHARS:]
-    max_k = min(len(tail), len(candidate))
-    best_overlap = 0
-    for k in range(max_k, 11, -1):
-        if tail.endswith(candidate[:k]):
-            best_overlap = k
-            break
-    if best_overlap > 0:
-        return candidate[best_overlap:]
-
-    # 2. Trailing line-by-line duplicate check (handles minor leading whitespace variance)
-    prev_lines = [ln.strip() for ln in previous_text.splitlines()[-6:] if ln.strip()]
-    cand_lines = candidate.splitlines(keepends=True)
-    drop_count = 0
-    while drop_count < len(cand_lines) and drop_count < 4:
-        stripped = cand_lines[drop_count].strip()
-        if stripped and stripped in prev_lines:
-            drop_count += 1
-        else:
-            break
-    if drop_count > 0:
-        return "".join(cand_lines[drop_count:])
-
-    return candidate
-
-
-def trim_messages_to_context_budget(
-    messages: List[Dict[str, Any]],
-    max_chars: int = MAX_CONTEXT_CHARS,
-) -> List[Dict[str, Any]]:
-    """Preserves system instructions and most recent turns inside the provider context window."""
-    if not messages:
-        return []
-    system_msgs = [m for m in messages if m.get("role") == "system"]
-    non_system = [m for m in messages if m.get("role") != "system"]
-
-    used = sum(len(str(m.get("content") or "")) for m in system_msgs)
-    kept_reversed: List[Dict[str, Any]] = []
-    for m in reversed(non_system):
-        c_len = len(str(m.get("content") or ""))
-        if used + c_len > max_chars and kept_reversed:
-            break
-        kept_reversed.append(m)
-        used += c_len
-
-    kept = list(reversed(kept_reversed))
-    return system_msgs + kept
-
-
-class ControlledContinuationEngine:
-    """
-    Production Controlled Continuation System for LUMO Argon Ultra.
-
-    - Streams segment 1 using NVIDIA's full per-call token budget (32,768 tokens).
-    - Automatically detects truncation via `finish_reason == "length"`.
-    - Continues seamlessly from the exact last completed point without duplicating code/paragraphs.
-    - Preserves open Markdown code blocks across segment boundaries.
-    - Enforces strict cost & runaway guardrails (`max_continuations`, `max_total_output_tokens`, `max_wall_time_s`).
-    - Never claims infinite generation or attempts to bypass NVIDIA's actual API limits.
-    """
-
-    def __init__(self, client: Optional[LumoAIClient] = None) -> None:
-        self.client = client or ai_client
-
-    async def stream_with_continuation(
-        self,
-        messages: List[Dict[str, Any]],
-        policy: TierRoutingPolicy,
-        tools: Optional[List[Dict[str, Any]]] = None,
-        extra_body: Optional[Dict[str, Any]] = None,
-        is_disconnected: Optional[Callable[[], Any]] = None,
-    ) -> AsyncGenerator[Dict[str, Any], None]:
-        t_start = time.perf_counter()
-        accumulated_content: List[str] = []
-        accumulated_reasoning: List[str] = []
-        total_prompt_tokens = 0
-        total_completion_tokens = 0
-        last_finish_reason = "stop"
-        provider_name = ""
-        upstream_model = ""
-        segments_completed = 0
-        continuation_limit_reached = False
-
-        max_segments = 1 + (policy.max_continuations if policy.allow_controlled_continuation else 0)
-        working_messages = trim_messages_to_context_budget(messages)
-
-        for seg_idx in range(1, max_segments + 1):
-            if is_disconnected is not None:
-                disconnected = is_disconnected()
-                if hasattr(disconnected, "__await__"):
-                    disconnected = await disconnected
-                if disconnected:
-                    break
-
-            elapsed_wall = time.perf_counter() - t_start
-            if seg_idx > 1 and elapsed_wall >= policy.max_wall_time_s:
-                continuation_limit_reached = True
-                break
-
-            remaining_total_budget = policy.max_total_output_tokens - total_completion_tokens
-            if seg_idx > 1 and remaining_total_budget < 256:
-                continuation_limit_reached = True
-                break
-
-            seg_max_tokens = (
-                min(policy.max_output_tokens, remaining_total_budget)
-                if seg_idx > 1
-                else policy.max_output_tokens
-            )
-
-            if seg_idx > 1:
-                full_so_far = "".join(accumulated_content)
-                open_fence = detect_open_code_fence(full_so_far)
-                fence_instruction = (
-                    f"You are currently INSIDE an open `{open_fence[1] or 'code'}` fenced code block. "
-                    "Do NOT emit an opening ``` fence — continue the code directly and close the fence only when the code block finishes."
-                    if open_fence
-                    else "Continue cleanly in Markdown from the exact last sentence or block."
-                )
-                tail_anchor = full_so_far[-ANCHOR_TAIL_CHARS:]
-                continuation_prompt = (
-                    "Your previous response reached the single-response token limit and was truncated. "
-                    "Continue seamlessly from the EXACT character where you stopped. "
-                    "Do NOT repeat, summarize, or apologize for previous content. "
-                    f"{fence_instruction}\n\n"
-                    f"--- LAST GENERATED CONTEXT (DO NOT REPEAT) ---\n{tail_anchor}\n--- CONTINUE IMMEDIATELY AFTER THIS ---"
-                )
-                working_messages = trim_messages_to_context_budget(
-                    [
-                        *messages,
-                        {"role": "assistant", "content": full_so_far[-32000:]},
-                        {"role": "user", "content": continuation_prompt},
-                    ]
-                )
-                yield {
-                    "type": "continuation_started",
-                    "segment": seg_idx,
-                    "max_segments": max_segments,
-                    "accumulated_tokens": total_completion_tokens,
-                    "inside_code_fence": open_fence is not None,
-                }
-
-            seg_done: Optional[Dict[str, Any]] = None
-            seg_had_error = False
-            pending_prefix_buf = ""
-            prefix_flushed = seg_idx == 1
-            prior_text_snapshot = "".join(accumulated_content) if seg_idx > 1 else ""
-            prior_open_fence = detect_open_code_fence(prior_text_snapshot) is not None if seg_idx > 1 else False
-
-            async for evt in self.client.stream_chat(
-                messages=working_messages,
-                model_slug=policy.canonical_slug,
-                max_tokens=seg_max_tokens,
-                tier_policy=policy,
-                tools=tools if seg_idx == 1 else None,
-                extra_body=extra_body,
-            ):
-                if is_disconnected is not None:
-                    disconnected = is_disconnected()
-                    if hasattr(disconnected, "__await__"):
-                        disconnected = await disconnected
-                    if disconnected:
-                        return
-
-                etype = evt.get("type")
-                if etype == "provider_selected":
-                    provider_name = str(evt.get("provider") or provider_name)
-                    upstream_model = str(evt.get("upstream_model") or upstream_model)
-                    if seg_idx == 1:
-                        yield evt
-                elif etype == "reasoning":
-                    delta = str(evt.get("delta") or "")
-                    if delta:
-                        accumulated_reasoning.append(delta)
-                        yield {"type": "reasoning", "delta": delta, "segment": seg_idx}
-                elif etype == "token":
-                    delta = str(evt.get("delta") or "")
-                    if not delta:
-                        continue
-                    if not prefix_flushed:
-                        pending_prefix_buf += delta
-                        if len(pending_prefix_buf) >= OVERLAP_BUFFER_CHARS:
-                            cleaned = deduplicate_continuation_prefix(
-                                prior_text_snapshot,
-                                pending_prefix_buf,
-                                inside_code_fence=prior_open_fence,
-                            )
-                            prefix_flushed = True
-                            pending_prefix_buf = ""
-                            if cleaned:
-                                accumulated_content.append(cleaned)
-                                yield {"type": "token", "delta": cleaned, "segment": seg_idx}
-                    else:
-                        accumulated_content.append(delta)
-                        yield {"type": "token", "delta": delta, "segment": seg_idx}
-                elif etype == "done":
-                    # Flush any remaining short continuation buffer
-                    if not prefix_flushed and pending_prefix_buf:
-                        cleaned = deduplicate_continuation_prefix(
-                            prior_text_snapshot,
-                            pending_prefix_buf,
-                            inside_code_fence=prior_open_fence,
-                        )
-                        prefix_flushed = True
-                        pending_prefix_buf = ""
-                        if cleaned:
-                            accumulated_content.append(cleaned)
-                            yield {"type": "token", "delta": cleaned, "segment": seg_idx}
-                    seg_done = evt
-                elif etype == "error":
-                    seg_had_error = True
-                    # If we already generated valid content in segment 1, stop gracefully instead of losing output
-                    if seg_idx == 1 or not accumulated_content:
-                        yield evt
-                        return
-                    logger.warning("Continuation segment %d failed cleanly: %s", seg_idx, evt.get("error"))
-                    break
-
-            if seg_had_error or seg_done is None:
-                break
-
-            segments_completed = seg_idx
-            last_finish_reason = str(seg_done.get("finish_reason") or "stop")
-            seg_usage = seg_done.get("usage") or {}
-            total_prompt_tokens += int(seg_usage.get("prompt_tokens") or 0)
-            total_completion_tokens += int(seg_usage.get("completion_tokens") or 0)
-
-            if seg_idx > 1:
-                self.client.record_usage(tier_slug=policy.canonical_slug, continuations=1)
-
-            # Stop as soon as the model completes naturally
-            if last_finish_reason != "length":
-                break
-
-            # If we hit max_segments while still truncated, mark honestly
-            if seg_idx >= max_segments:
-                continuation_limit_reached = True
-                break
-
-        total_latency_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
-        final_text = "".join(accumulated_content)
-        final_reasoning = "".join(accumulated_reasoning)
-
-        yield {
-            "type": "done",
-            "provider": provider_name,
-            "upstream_model": upstream_model,
-            "canonical_model": policy.canonical_slug,
-            "finish_reason": last_finish_reason,
-            "segments": segments_completed,
-            "truncated": last_finish_reason == "length",
-            "continuation_limit_reached": continuation_limit_reached,
-            "latency_ms": total_latency_ms,
-            "text": final_text,
-            "reasoning_text": final_reasoning,
-            "usage": {
-                "prompt_tokens": total_prompt_tokens,
-                "completion_tokens": total_completion_tokens,
-                "total_tokens": total_prompt_tokens + total_completion_tokens,
-            },
-        }
-
-
-controlled_continuation_engine = ControlledContinuationEngine()
 
 from dataclasses import asdict, dataclass, field
 import json
 import os
-from typing import Literal, Set
+import re
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 LengthUnit = Literal["lines", "words", "characters", "tokens"]
 FENCED_CODE_RE = re.compile(r"(```[\s\S]*?```)", re.MULTILINE)
+DEFAULT_CONTEXT_WINDOW_TOKENS = 131072
+HARD_MAX_CONTINUATIONS = 12
 
 
 def _shingles(text: str, k: int = 4) -> Set[str]:
@@ -342,6 +26,175 @@ def _jaccard(a: Set[str], b: Set[str]) -> float:
     if not a or not b:
         return 0.0
     return len(a & b) / len(a | b)
+
+
+def has_unclosed_code_fence(text: str) -> bool:
+    """Returns True if the accumulated Markdown currently has an open ``` code block."""
+    count = 0
+    for line in (text or "").splitlines():
+        if line.lstrip().startswith("```"):
+            count += 1
+    return (count % 2) == 1
+
+
+def trim_continuation_overlap(accumulated: str, next_chunk: str, max_overlap: int = 400) -> str:
+    """
+    Removes duplicate prefix text when a continuation repeats the tail of the prior turn.
+    Also strips an accidental repeated opening ```lang fence if already inside an open code block.
+    """
+    if not accumulated or not next_chunk:
+        return next_chunk
+
+    candidate = next_chunk
+    if has_unclosed_code_fence(accumulated):
+        stripped_lead = candidate.lstrip()
+        if stripped_lead.startswith("```"):
+            first_nl = stripped_lead.find("\n")
+            if first_nl != -1:
+                candidate = stripped_lead[first_nl + 1 :]
+
+    tail = accumulated[-max_overlap:]
+    max_k = min(len(tail), len(candidate))
+    for k in range(max_k, 11, -1):
+        if tail.endswith(candidate[:k]):
+            return candidate[k:]
+
+    acc_lines = accumulated.splitlines()
+    cand_lines = candidate.splitlines()
+    if acc_lines and cand_lines:
+        max_lines = min(len(acc_lines), len(cand_lines), 8)
+        for n in range(max_lines, 0, -1):
+            if acc_lines[-n:] == cand_lines[:n]:
+                remainder = "\n".join(cand_lines[n:])
+                return ("\n" + remainder) if remainder else ""
+
+    return candidate
+
+
+def deduplicate_continuation_prose(accumulated: str, new_chunk: str) -> str:
+    """
+    Removes exact/near-duplicate prose paragraphs (>= 12 words) already present in accumulated
+    while preserving code blocks, headings, lists, and tables verbatim.
+    """
+    if not accumulated or not new_chunk:
+        return new_chunk
+    if has_unclosed_code_fence(accumulated):
+        return new_chunk
+
+    seen_shingles: List[Set[str]] = []
+    for seg in FENCED_CODE_RE.split(accumulated):
+        if not seg or (seg.startswith("```") and seg.endswith("```")):
+            continue
+        for para in re.split(r"\n{2,}", seg):
+            st = para.strip()
+            if len(st.split()) >= 12 and not st.startswith(("|", "#", "-", "*")):
+                seen_shingles.append(_shingles(st))
+    seen_shingles = seen_shingles[-40:]
+    if not seen_shingles:
+        return new_chunk
+
+    out_segments: List[str] = []
+    for seg in FENCED_CODE_RE.split(new_chunk):
+        if not seg:
+            continue
+        if seg.startswith("```") and seg.endswith("```"):
+            out_segments.append(seg)
+            continue
+        kept_paras: List[str] = []
+        for para in re.split(r"\n{2,}", seg):
+            st = para.strip()
+            if not st or st.startswith(("|", "#", "-", "*")) or len(st.split()) < 12:
+                kept_paras.append(para)
+                continue
+            cand = _shingles(st)
+            if any(_jaccard(cand, prev) >= 0.85 for prev in seen_shingles):
+                continue
+            seen_shingles.append(cand)
+            kept_paras.append(para)
+        if kept_paras:
+            out_segments.append("\n\n".join(kept_paras))
+
+    return "".join(out_segments)
+
+
+class ArgonContinuationController:
+    """
+    Controls safe multi-turn continuation for LUMO Argon Ultra when the provider
+    terminates a single completion with finish_reason == "length".
+    """
+
+    def __init__(
+        self,
+        context_window_tokens: int = DEFAULT_CONTEXT_WINDOW_TOKENS,
+        max_continuations: Optional[int] = None,
+        anchor_tail_chars: int = 3200,
+    ) -> None:
+        env_max = int(os.getenv("NVIDIA_ARGON_MAX_CONTINUATIONS", "6") or "6")
+        raw_max = env_max if max_continuations is None else int(max_continuations)
+        self.max_continuations = max(0, min(raw_max, HARD_MAX_CONTINUATIONS))
+        self.context_window_tokens = max(8192, int(context_window_tokens))
+        self.max_context_chars = int(self.context_window_tokens * 2.4)
+        self.anchor_tail_chars = max(600, anchor_tail_chars)
+
+    def should_continue(
+        self,
+        finish_reason: str,
+        continuation_index: int,
+        last_part_chars: int,
+        cancelled: bool = False,
+    ) -> Tuple[bool, str]:
+        if cancelled:
+            return False, "cancelled"
+        if (finish_reason or "").strip().lower() != "length":
+            return False, finish_reason or "stop"
+        if continuation_index >= self.max_continuations:
+            return False, "continuation_limit"
+        if last_part_chars <= 0:
+            return False, "no_progress"
+        return True, "continue"
+
+    def build_continuation_messages(
+        self,
+        base_messages: List[Dict[str, str]],
+        accumulated_text: str,
+        part_number: int,
+    ) -> List[Dict[str, str]]:
+        in_code = has_unclosed_code_fence(accumulated_text)
+        base_chars = sum(len(m.get("content") or "") for m in base_messages)
+        remaining_budget = max(self.anchor_tail_chars, self.max_context_chars - base_chars - 1200)
+
+        if len(accumulated_text) <= remaining_budget:
+            assistant_anchor = accumulated_text
+        else:
+            head_len = min(800, remaining_budget // 4)
+            tail_len = max(self.anchor_tail_chars, remaining_budget - head_len - 80)
+            assistant_anchor = (
+                accumulated_text[:head_len]
+                + "\n\n[... earlier output preserved verbatim ...]\n\n"
+                + accumulated_text[-tail_len:]
+            )
+
+        fence_note = (
+            "You are currently INSIDE an open Markdown code fence (```). "
+            "Do NOT output a new opening ``` fence and do NOT repeat previous lines; "
+            "continue directly from the next line of code and close ``` when finished."
+            if in_code
+            else "Do NOT repeat any previously written paragraphs, headings, or code blocks."
+        )
+
+        continue_instruction = (
+            f"Continue seamlessly from the exact last character of your previous response (continuation part {part_number}). "
+            f"{fence_note} Preserve formatting and finish cleanly."
+        )
+
+        msgs = [dict(m) for m in base_messages]
+        msgs.append({"role": "assistant", "content": assistant_anchor})
+        msgs.append({"role": "user", "content": continue_instruction})
+        return msgs
+
+    def sanitize_next_part(self, accumulated_text: str, raw_part: str) -> str:
+        trimmed = trim_continuation_overlap(accumulated_text, raw_part)
+        return deduplicate_continuation_prose(accumulated_text, trimmed)
 
 
 @dataclass
@@ -491,7 +344,7 @@ class LongFormSessionManager:
                 raw = r.get(self._redis_key(session_id))
                 if raw:
                     st = LongFormGenerationState(**json.loads(raw))
-                    self._memory_store[session_id] = st
+                    self._memory_store[st.session_id] = st
                     return st
             except Exception:
                 pass

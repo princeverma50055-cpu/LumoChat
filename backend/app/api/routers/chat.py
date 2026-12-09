@@ -1,11 +1,16 @@
 import json
+import uuid
 from typing import AsyncGenerator, List, Optional
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.client import ai_client, redact_secrets
+from app.ai.orchestrator import ai_orchestrator
 from app.api.dependencies.auth import get_current_user
+from app.api.dependencies.quota import enforce_monthly_token_quota
+from app.api.dependencies.rate_limit import rate_limit
 from app.db.session import get_db_session
 from app.models.core import User
 from app.repositories.chat_repo import (
@@ -33,7 +38,7 @@ from app.services.chat_service import LumoChatService
 
 router = APIRouter(prefix="/api/v1/chat", tags=["LUMO CHAT"])
 
-# --- Workspaces & Projects ---
+
 @router.post("/workspaces", response_model=WorkspaceOut, status_code=status.HTTP_201_CREATED)
 async def create_workspace(
     payload: WorkspaceCreate,
@@ -45,6 +50,7 @@ async def create_workspace(
     await session.commit()
     return WorkspaceOut.model_validate(ws)
 
+
 @router.get("/workspaces", response_model=List[WorkspaceOut])
 async def list_workspaces(
     current_user: User = Depends(get_current_user),
@@ -53,6 +59,7 @@ async def list_workspaces(
     repo = WorkspaceRepository(session, current_user.tenant_id)
     items = await repo.list_for_owner(current_user.id)
     return [WorkspaceOut.model_validate(w) for w in items]
+
 
 @router.post("/projects", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
 async def create_project(
@@ -69,7 +76,7 @@ async def create_project(
     await session.commit()
     return ProjectOut.model_validate(proj)
 
-# --- Conversations ---
+
 @router.post("/conversations", response_model=ConversationOut, status_code=status.HTTP_201_CREATED)
 async def create_conversation(
     payload: ConversationCreate,
@@ -86,6 +93,7 @@ async def create_conversation(
     await session.commit()
     return ConversationOut.model_validate(conv)
 
+
 @router.get("/conversations", response_model=List[ConversationOut])
 async def list_conversations(
     project_id: Optional[UUID] = Query(default=None),
@@ -100,6 +108,7 @@ async def list_conversations(
         include_archived=include_archived,
     )
     return [ConversationOut.model_validate(c) for c in convs]
+
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationThreadOut)
 async def get_conversation_thread(
@@ -124,6 +133,7 @@ async def get_conversation_thread(
         total_messages_in_tree=len(all_msgs),
     )
 
+
 @router.patch("/conversations/{conversation_id}", response_model=ConversationOut)
 async def update_conversation(
     conversation_id: UUID,
@@ -143,37 +153,60 @@ async def update_conversation(
     await session.refresh(conv)
     return ConversationOut.model_validate(conv)
 
-# --- Streaming Turn & Message Branching ---
-@router.post("/conversations/{conversation_id}/messages/stream")
+
+@router.post(
+    "/conversations/{conversation_id}/messages/stream",
+    dependencies=[Depends(rate_limit(max_requests=30, window_seconds=60, scope="chat_stream"))],
+)
 async def send_message_stream(
     conversation_id: UUID,
     payload: MessageSendRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
+    _quota=Depends(enforce_monthly_token_quota),
     session: AsyncSession = Depends(get_db_session),
 ) -> StreamingResponse:
+    req_id = (request.headers.get("X-Correlation-ID") or "").strip() or f"chat-{uuid.uuid4().hex[:12]}"
     service = LumoChatService(session, current_user.tenant_id, current_user.id)
 
     async def sse_generator() -> AsyncGenerator[str, None]:
         try:
-            async for packet in service.stream_turn(conversation_id, payload):
+            async for packet in service.stream_turn(conversation_id, payload, request_id=req_id):
+                if await request.is_disconnected():
+                    ai_orchestrator.cancel_request(req_id)
+                    break
                 yield f"event: {packet['event']}\ndata: {json.dumps(packet['data'])}\n\n"
         except (PermissionError, ValueError) as exc:
-            yield f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
+            yield f"event: error\ndata: {json.dumps({'error': str(exc), 'request_id': req_id})}\n\n"
+        except Exception as exc:
+            safe_msg = redact_secrets(str(exc), [ai_client._get_nvidia_api_key()])
+            yield f"event: error\ndata: {json.dumps({'error': safe_msg, 'request_id': req_id})}\n\n"
 
     return StreamingResponse(
         sse_generator(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "X-Lumo-Request-Id": req_id,
+        },
     )
 
-@router.post("/conversations/{conversation_id}/messages/{message_id}/branch")
+
+@router.post(
+    "/conversations/{conversation_id}/messages/{message_id}/branch",
+    dependencies=[Depends(rate_limit(max_requests=30, window_seconds=60, scope="chat_branch"))],
+)
 async def edit_and_branch_message(
     conversation_id: UUID,
     message_id: UUID,
     payload: MessageEditBranchRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
+    _quota=Depends(enforce_monthly_token_quota),
     session: AsyncSession = Depends(get_db_session),
 ) -> StreamingResponse:
+    req_id = (request.headers.get("X-Correlation-ID") or "").strip() or f"branch-{uuid.uuid4().hex[:12]}"
     service = LumoChatService(session, current_user.tenant_id, current_user.id)
 
     async def sse_generator() -> AsyncGenerator[str, None]:
@@ -183,16 +216,31 @@ async def edit_and_branch_message(
                 original_message_id=message_id,
                 new_content=payload.new_content,
                 temperature=payload.temperature,
+                model_slug=payload.model_slug,
+                thinking_level=payload.thinking_level,
+                max_tokens=payload.max_tokens,
+                request_id=req_id,
             ):
+                if await request.is_disconnected():
+                    ai_orchestrator.cancel_request(req_id)
+                    break
                 yield f"event: {packet['event']}\ndata: {json.dumps(packet['data'])}\n\n"
         except (PermissionError, ValueError) as exc:
-            yield f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
+            yield f"event: error\ndata: {json.dumps({'error': str(exc), 'request_id': req_id})}\n\n"
+        except Exception as exc:
+            safe_msg = redact_secrets(str(exc), [ai_client._get_nvidia_api_key()])
+            yield f"event: error\ndata: {json.dumps({'error': safe_msg, 'request_id': req_id})}\n\n"
 
     return StreamingResponse(
         sse_generator(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "X-Lumo-Request-Id": req_id,
+        },
     )
+
 
 @router.post(
     "/conversations/{conversation_id}/share",

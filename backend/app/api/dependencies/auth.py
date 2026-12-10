@@ -19,6 +19,7 @@ from app.security.csrf import verify_csrf_token
 bearer_scheme = HTTPBearer(auto_error=False)
 SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
 SESSION_COOKIE_NAME = os.getenv("SESSION_COOKIE_NAME", "lumo_session")
+CSRF_SECRET_KEY = os.getenv("CSRF_SECRET_KEY", "").strip() or os.urandom(32).hex()
 
 
 async def get_current_user_and_session(

@@ -29,7 +29,12 @@ ClaimCategory = Literal[
 ]
 
 _CODE_FENCE_RE = re.compile(r"```[\s\S]*?```")
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?।])\s+(?=[A-Z0-9\"'(\[]\vert{}[-*•])\vert{}\n+") _TOKEN_RE = re.compile(r"[a-zA-Z0-9_+#.-]{2,}") _NUMBER_RE = re.compile(r"(?<![a-zA-Z0-9_])(?:₹\vert{}\$\vert{}€\vert{}£)?\d+(?:,\d{3})*(?:\.\d+)?\%?(?![a-zA-Z0-9_])") _YEAR_RE = re.compile(r"\b(?:19\vert{}20)\d{2}\b") _CITATION_BRACKET_RE = re.compile(r"\[(\d{1,3})\]") _URL_RE = re.compile(r"https?://[^\s)\]>\"']+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"\'(\[]|[-*•])|\n+")
+_TOKEN_RE = re.compile(r"[a-zA-Z0-9_+#.-]{2,}")
+_NUMBER_RE = re.compile(r"(?<![a-zA-Z0-9_])(?:₹|\$|€|£)?\d+(?:,\d{3})*(?:\.\d+)?%?(?![a-zA-Z0-9_])")
+_YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+_CITATION_BRACKET_RE = re.compile(r"\[(\d{1,3})\]")
+_URL_RE = re.compile(r"https?://[^\s)\]>\"\']+")
 _NEGATION_RE = re.compile(
     r"\b(not|never|no|none|neither|without|cannot|can't|won't|doesn't|don't|didn't|isn't|aren't|wasn't|weren't|false|nahi|nahin)\b",
     re.IGNORECASE,
@@ -595,4 +600,15 @@ class HallucinationCheckerEngine:
             }
         )
 
-        yield {"event": "audit_summary", "
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        yield {
+            "event": "audit_summary",
+            "data": {"audit_id": req_id, "summary": summary, "latency_ms": latency_ms},
+        }
+        yield {
+            "event": "done",
+            "data": {"audit_id": req_id, "latency_ms": latency_ms},
+        }
+
+
+hallucination_checker = HallucinationCheckerEngine()

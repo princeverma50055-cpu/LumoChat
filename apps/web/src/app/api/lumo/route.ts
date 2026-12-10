@@ -3,7 +3,6 @@ import {
   ALLOWED_MODELS,
   IncomingAttachment,
   ResponseLengthMode,
-  classifyPromptIntent,
   generateSelfHostedImage,
   openSelfHostedStream,
   resolveSelfHostedImageUrl,
@@ -122,7 +121,15 @@ async function collectSseStreamText(body: ReadableStream<Uint8Array>): Promise<s
           continue;
         }
         if (!line.startsWith("data:")) continue;
-        if (currentEvent === "reasoning" || currentEvent === "continuation" || currentEvent === "done") {
+        if (
+          currentEvent === "reasoning" ||
+          currentEvent === "continuation" ||
+          currentEvent === "done" ||
+          currentEvent === "pipeline_complete" ||
+          currentEvent === "firewall" ||
+          currentEvent === "memory" ||
+          currentEvent === "router"
+        ) {
           continue;
         }
         const payload = line.slice(5).trim();
@@ -138,7 +145,7 @@ async function collectSseStreamText(body: ReadableStream<Uint8Array>): Promise<s
             collected += delta;
           }
         } catch {
-          // Ignore heartbeat frames
+          // Ignore non-JSON heartbeat frames
         }
       }
     }
@@ -190,7 +197,7 @@ export async function GET() {
         securityError ||
         (ready
           ? undefined
-          : "Set INTERNAL_API_URL (FastAPI Core with NVIDIA_API_KEY) or LUMO_INFERENCE_BASE_URL."),
+          : "Set INTERNAL_API_URL (FastAPI Core backend) or LUMO_INFERENCE_BASE_URL."),
       models: Object.values(ALLOWED_MODELS).map((m) => ({
         id: m.id,
         displayName: m.name,
@@ -225,11 +232,15 @@ export async function DELETE(req: NextRequest) {
   const csrf = req.headers.get("x-csrf-token");
   if (csrf) forwardHeaders["x-csrf-token"] = csrf;
 
+  const cancelPath = auth
+    ? "/api/v1/ai/cancel/" + encodeURIComponent(reqId)
+    : "/api/v1/chat-pipeline/cancel/" + encodeURIComponent(reqId);
+
   try {
-    const upstream = await fetch(
-      coreBackend + "/api/v1/ai/cancel/" + encodeURIComponent(reqId),
-      { method: "POST", headers: forwardHeaders }
-    );
+    const upstream = await fetch(coreBackend + cancelPath, {
+      method: "POST",
+      headers: forwardHeaders,
+    });
     const data = await upstream.json().catch(() => ({ request_id: reqId, cancelled: upstream.ok }));
     return NextResponse.json(data, { status: upstream.status });
   } catch {
@@ -313,12 +324,11 @@ export async function POST(req: NextRequest) {
   const resolvedThink = cfg.modes.includes(think) ? think : cfg.modes[0];
   const backendThink = mapThinkingLevelForBackend(resolvedThink);
   const effectivePrompt = prompt || "Analyze attached file(s).";
-  const detectedIntent = classifyPromptIntent(
-    effectivePrompt,
-    rawAtts.length > 0,
-    webSearch,
-    history.length > 0
-  );
+  const isImageGen =
+    /^(?:gen[ae]r[ae]te|create|draw|make|banao|paint|render)\s+(?:an?\s+)?(?:images?|pictures?|photos?|illustrations?|logos?|wallpapers?)\b/i.test(
+      effectivePrompt
+    );
+  const detectedIntent = isImageGen ? "image_generation" : "general";
 
   const baseHeaders: Record<string, string> = {
     "X-Lumo-Request-Id": requestId,
@@ -327,14 +337,14 @@ export async function POST(req: NextRequest) {
     "X-RateLimit-Remaining": String(rate.remaining),
   };
 
-  if (detectedIntent === "image_generation") {
+  if (isImageGen) {
     const imgUrl = resolveSelfHostedImageUrl();
     if (!imgUrl) {
       return NextResponse.json(
         {
           status: "IMAGE_MODEL_NOT_CONFIGURED",
           detail:
-            "IMAGE_MODEL_NOT_CONFIGURED — Set LUMO_IMAGE_GEN_URL to a self-hosted Stable Diffusion WebUI, LocalAI, or FLUX server.",
+            "IMAGE_MODEL_NOT_CONFIGURED — Set LUMO_IMAGE_GEN_URL to a self-hosted image server.",
           request_id: requestId,
         },
         { status: 503, headers: baseHeaders }
@@ -363,26 +373,30 @@ export async function POST(req: NextRequest) {
 
   const coreBackend = resolveCoreBackendUrl();
   if (coreBackend) {
-    const targetPath = wantsStream ? "/api/v1/ai/stream" : "/api/v1/ai/generate";
+    const cookie = req.headers.get("cookie");
+    const auth = req.headers.get("authorization");
+    const csrf = req.headers.get("x-csrf-token");
+    const useAuthenticatedAi = Boolean(auth);
+
     const forwardHeaders: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: wantsStream ? "text/event-stream" : "application/json",
       "X-Correlation-ID": requestId,
     };
-    const cookie = req.headers.get("cookie");
     if (cookie) forwardHeaders["cookie"] = cookie;
-    const auth = req.headers.get("authorization");
     if (auth) forwardHeaders["authorization"] = auth;
-    const csrf = req.headers.get("x-csrf-token");
     if (csrf) forwardHeaders["x-csrf-token"] = csrf;
 
     const cleanHistory = sanitizeHistoryForBackend(history);
 
-    try {
-      const upstream = await fetch(coreBackend + targetPath, {
-        method: "POST",
-        headers: forwardHeaders,
-        body: JSON.stringify({
+    const targetPath = useAuthenticatedAi
+      ? wantsStream
+        ? "/api/v1/ai/stream"
+        : "/api/v1/ai/generate"
+      : "/api/v1/chat-pipeline/stream";
+
+    const upstreamPayload = useAuthenticatedAi
+      ? {
           prompt: effectivePrompt,
           model_slug: slug,
           thinking_level: backendThink,
@@ -390,7 +404,23 @@ export async function POST(req: NextRequest) {
           stream: wantsStream,
           ...(cleanHistory ? { chat_history: cleanHistory } : {}),
           ...(projectInstructions ? { system_prompt: projectInstructions } : {}),
-        }),
+        }
+      : {
+          prompt: effectivePrompt.slice(0, 24000),
+          history: cleanHistory || [],
+          user_id: "guest-" + clientIp.slice(0, 32),
+          model_slug: slug,
+          thinking_level: backendThink,
+          auto_route: false,
+          firewall_enabled: true,
+          memory_enabled: true,
+        };
+
+    try {
+      const upstream = await fetch(coreBackend + targetPath, {
+        method: "POST",
+        headers: forwardHeaders,
+        body: JSON.stringify(upstreamPayload),
         signal: req.signal,
       });
 
@@ -405,9 +435,37 @@ export async function POST(req: NextRequest) {
             "Content-Type": "text/event-stream; charset=utf-8",
             "Cache-Control": "no-cache, no-transform",
             Connection: "keep-alive",
-            "X-Lumo-Inference": "core-backend",
+            "X-Lumo-Inference": useAuthenticatedAi ? "core-backend" : "core-pipeline",
           },
         });
+      }
+
+      if (!wantsStream && !useAuthenticatedAi && upstream.ok && upstream.body) {
+        const collected = await collectSseStreamText(upstream.body);
+        const latencyMs = Date.now() - startTime;
+        return NextResponse.json(
+          {
+            content: collected,
+            model: slug,
+            thinking: resolvedThink,
+            response_length: responseLength,
+            intent: detectedIntent,
+            status: "READY",
+            metadata: {
+              request_id: upstreamReqId,
+              latency_ms: latencyMs,
+              inference: "core-pipeline",
+            },
+          },
+          {
+            headers: {
+              ...baseHeaders,
+              "X-Lumo-Request-Id": upstreamReqId,
+              "X-Lumo-Inference": "core-pipeline",
+              "X-Lumo-Latency-Ms": String(latencyMs),
+            },
+          }
+        );
       }
 
       const data = await upstream.json().catch(() => ({}));
@@ -510,7 +568,7 @@ export async function POST(req: NextRequest) {
     {
       status: "MODEL_NOT_CONFIGURED",
       detail:
-        "MODEL_NOT_CONFIGURED — Set INTERNAL_API_URL (FastAPI backend with NVIDIA_API_KEY) or LUMO_INFERENCE_BASE_URL.",
+        "MODEL_NOT_CONFIGURED — Set INTERNAL_API_URL (FastAPI Core backend) or LUMO_INFERENCE_BASE_URL.",
       request_id: requestId,
     },
     { status: 503, headers: baseHeaders }

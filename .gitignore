@@ -34,3 +34,8 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+node_modules
+
+.env
+.env.local
+apps/web/.env.local

@@ -179,7 +179,7 @@ export interface PlatformHealthSummary {
   apiReachable: boolean;
   overallStatus: HonestSystemStatusCode;
   activeModelId: string | null;
-  inferenceBackend: "llama_cpp" | "ollama" | "vllm" | "unconfigured";
+  inferenceBackend: "nvidia_nim" | "llama_cpp" | "ollama" | "vllm" | "unconfigured";
   subsystems: Record<LumoModuleId | "billing" | "database", SubsystemHealthReport>;
 }
 
@@ -196,15 +196,17 @@ export interface LumoOfficialModelProfile {
   defaultThinkingMode: LumoThinkingMode;
   checkpointMapping: string;
   modelVersion: string;
-  inferenceBackend: "llama_cpp" | "vllm";
+  inferenceBackend: "nvidia_nim" | "llama_cpp" | "vllm";
+  upstreamModelId?: string;
+  enforceTierOutputCap?: boolean;
   hardwareRequirements: string;
   unlimitedProductMode: boolean;
   supportsChunkContinuation: boolean;
 }
 
 export const LUMO_OFFICIAL_MODELS: readonly LumoOfficialModelProfile[] = [
-  { id: "lumo-lite", displayName: "⚡ LUMO Lite", maxOutputTokens: 512, targetLines: 60, contextWindow: 32768, allowedThinkingModes: ["fast"], defaultThinkingMode: "fast", checkpointMapping: "Qwen/Qwen2.5-7B-Instruct", modelVersion: "2.5.0", inferenceBackend: "vllm", hardwareRequirements: "1x 16GB VRAM GPU", unlimitedProductMode: false, supportsChunkContinuation: false },
-  { id: "lumo-pro", displayName: "✦ LUMO Pro", maxOutputTokens: 4096, targetLines: 1500, contextWindow: 65536, allowedThinkingModes: ["fast", "standard", "high"], defaultThinkingMode: "standard", checkpointMapping: "Qwen/Qwen2.5-14B-Instruct", modelVersion: "2.5.0", inferenceBackend: "vllm", hardwareRequirements: "1x 24GB VRAM GPU", unlimitedProductMode: false, supportsChunkContinuation: false },
-  { id: "lumo-pro-ultra", displayName: "🚀 LUMO Pro Ultra", maxOutputTokens: 16384, targetLines: 5000, contextWindow: 131072, allowedThinkingModes: ["standard", "high"], defaultThinkingMode: "high", checkpointMapping: "Qwen/Qwen2.5-72B-Instruct", modelVersion: "2.5.0", inferenceBackend: "vllm", hardwareRequirements: "2x 80GB VRAM GPU", unlimitedProductMode: false, supportsChunkContinuation: true },
-  { id: "lumo-argon-ultra", displayName: "🔥 LUMO Argon Ultra", maxOutputTokens: 32768, targetLines: 14500, contextWindow: 131072, allowedThinkingModes: ["high"], defaultThinkingMode: "high", checkpointMapping: "Qwen/Qwen2.5-72B-Instruct (Shared 72B + Continuation)", modelVersion: "2.5.0-ultra", inferenceBackend: "vllm", hardwareRequirements: "2x-4x 80GB VRAM GPU", unlimitedProductMode: true, supportsChunkContinuation: true },
+  { id: "lumo-lite", displayName: "⚡ LUMO Lite", maxOutputTokens: 512, targetLines: 60, contextWindow: 131072, allowedThinkingModes: ["fast", "standard"], defaultThinkingMode: "fast", checkpointMapping: "nvidia/nemotron-3-ultra-550b-a55b", upstreamModelId: "nvidia/nemotron-3-ultra-550b-a55b", enforceTierOutputCap: true, modelVersion: "3.0-lite", inferenceBackend: "nvidia_nim", hardwareRequirements: "NVIDIA NIM Shared Backend", unlimitedProductMode: false, supportsChunkContinuation: false },
+  { id: "lumo-pro", displayName: "✦ LUMO Pro", maxOutputTokens: 4096, targetLines: 1500, contextWindow: 131072, allowedThinkingModes: ["fast", "standard", "high"], defaultThinkingMode: "standard", checkpointMapping: "nvidia/nemotron-3-ultra-550b-a55b", upstreamModelId: "nvidia/nemotron-3-ultra-550b-a55b", enforceTierOutputCap: true, modelVersion: "3.0-pro", inferenceBackend: "nvidia_nim", hardwareRequirements: "NVIDIA NIM Shared Backend", unlimitedProductMode: false, supportsChunkContinuation: false },
+  { id: "lumo-pro-ultra", displayName: "🚀 LUMO Pro Ultra", maxOutputTokens: 16384, targetLines: 5000, contextWindow: 131072, allowedThinkingModes: ["standard", "high"], defaultThinkingMode: "high", checkpointMapping: "nvidia/nemotron-3-ultra-550b-a55b", upstreamModelId: "nvidia/nemotron-3-ultra-550b-a55b", enforceTierOutputCap: true, modelVersion: "3.0-pro-ultra", inferenceBackend: "nvidia_nim", hardwareRequirements: "NVIDIA NIM Shared Backend", unlimitedProductMode: false, supportsChunkContinuation: true },
+  { id: "lumo-argon-ultra", displayName: "🔥 LUMO Argon Ultra", maxOutputTokens: 32768, targetLines: 14500, contextWindow: 131072, allowedThinkingModes: ["high"], defaultThinkingMode: "high", checkpointMapping: "nvidia/nemotron-3-ultra-550b-a55b (Max Capacity + Continuation)", upstreamModelId: "nvidia/nemotron-3-ultra-550b-a55b", enforceTierOutputCap: false, modelVersion: "3.0-argon-ultra", inferenceBackend: "nvidia_nim", hardwareRequirements: "NVIDIA NIM Shared Backend + Controlled Continuation", unlimitedProductMode: true, supportsChunkContinuation: true },
 ] as const;

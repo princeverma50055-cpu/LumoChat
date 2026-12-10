@@ -1,5 +1,5 @@
 "use client";
-​import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { LUMO_OFFICIAL_MODELS } from "@lumo/types";
 import type { ThemeMode } from "@lumo/types";
@@ -12,7 +12,7 @@ ResponseLengthMode,
 useLumoChat,
 } from "../../hooks/useLumoChat";
 import { BranchSelector } from "./BranchSelector";
-​// All 20 LUMO Studio Feature Panels
+// All 20 LUMO Studio Feature Panels
 import { DeepResearchPanel } from "./DeepResearchPanel";
 import { CouncilPanel } from "./CouncilPanel";
 import { SchedulerPanel } from "./SchedulerPanel";
@@ -33,12 +33,12 @@ import { HallucinationCheckerPanel } from "./HallucinationCheckerPanel";
 import { EvalArenaPanel } from "./EvalArenaPanel";
 import { PromptFirewallPanel } from "./PromptFirewallPanel";
 import { ModelHubPanel } from "./ModelHubPanel";
-​/* ============================================================================
+/* ============================================================================
 TYPES & CONSTANTS
 ============================================================================ */
-​type VoiceTypingStage = "idle" | "recording" | "preview";
+type VoiceTypingStage = "idle" | "recording" | "preview";
 type VoiceOrbState = "idle" | "listening" | "processing" | "speaking" | "paused" | "error";
-​type StudioToolId =
+type StudioToolId =
 | "deep_research"
 | "council"
 | "scheduler"
@@ -59,8 +59,8 @@ type VoiceOrbState = "idle" | "listening" | "processing" | "speaking" | "paused"
 | "eval_arena"
 | "firewall"
 | "model_hub";
-​type VisualTheme = "default" | "research" | "canvas" | "council" | "shield" | "data";
-​interface StudioToolMeta {
+type VisualTheme = "default" | "research" | "canvas" | "council" | "shield" | "data";
+interface StudioToolMeta {
 id: StudioToolId;
 num: number;
 icon: string;
@@ -68,24 +68,24 @@ label: string;
 shortDesc: string;
 category: "agents" | "memory" | "studio" | "trust";
 }
-​interface AutoDetectedFeature {
+interface AutoDetectedFeature {
 toolId: StudioToolId;
 icon: string;
 label: string;
 reason: string;
 visualTheme: VisualTheme;
 }
-​interface InteractivePollOption {
+interface InteractivePollOption {
 id: string;
 title: string;
 summary: string;
 recommended?: boolean;
 }
-​interface InteractivePoll {
+interface InteractivePoll {
 question: string;
 options: InteractivePollOption[];
 }
-​interface SmartFollowUpAction {
+interface SmartFollowUpAction {
 id: string;
 icon: string;
 label: string;
@@ -93,13 +93,13 @@ kind: "prompt" | "tool";
 prompt?: string;
 toolId?: StudioToolId;
 }
-​interface InlineFactCheckResult {
+interface InlineFactCheckResult {
 trustScore: number;
 grade: string;
 contradicted: number;
 totalClaims: number;
 }
-​interface PipelineRunBadge {
+interface PipelineRunBadge {
 firewallDecision?: string;
 piiVaulted?: number;
 memoryRecalled?: number;
@@ -107,7 +107,7 @@ routedModel?: string;
 complexityScore?: number;
 autoAppliedFeature?: string;
 }
-​interface LumoModelCard {
+interface LumoModelCard {
 id: string;
 displayName: string;
 badge: string;
@@ -117,45 +117,45 @@ maxOutputTokens: number;
 allowedThinkingModes: string[];
 available: boolean;
 }
-​const CODE_FENCE = "\u0060\u0060\u0060";
+const CODE_FENCE = "\u0060\u0060\u0060";
 const FENCE_SPLIT_RE = new RegExp(
 "(" + CODE_FENCE + "[\s\S]?" + CODE_FENCE + "|" + CODE_FENCE + "[\s\S]$)",
 "g"
 );
 const FENCE_STRIP_RE = new RegExp(CODE_FENCE + "[\s\S]*?" + CODE_FENCE, "g");
-​const STUDIO_TOOLS: StudioToolMeta[] = [
+const STUDIO_TOOLS: StudioToolMeta[] = [
 // Group 1: Agents & Research (1-5)
 { id: "deep_research", num: 1, icon: "🔬", label: "Deep Research", shortDesc: "Multi-step web research with inline citations", category: "agents" },
 { id: "council", num: 2, icon: "⚖️", label: "AI Council", shortDesc: "Multi-agent expert debate & verdict synthesis", category: "agents" },
 { id: "scheduler", num: 3, icon: "⏰", label: "Auto Agents", shortDesc: "Cron-scheduled background research & alerts", category: "agents" },
 { id: "browser_agent", num: 4, icon: "🌐", label: "Browser Agent", shortDesc: "SSRF-safe headless browsing & screenshots", category: "agents" },
 { id: "mcp_hub", num: 5, icon: "🔌", label: "MCP Hub", shortDesc: "JSON-RPC 2.0 connectors for GitHub, SQL & APIs", category: "agents" },
-​// Group 2: Memory & Chat Power (6-10)
+// Group 2: Memory & Chat Power (6-10)
 { id: "memory", num: 6, icon: "🧠", label: "Long-Term Memory", shortDesc: "Cross-chat semantic recall & pinned facts", category: "memory" },
 { id: "workspaces", num: 7, icon: "📁", label: "RAG Workspaces", shortDesc: "Project folders with chunked doc Q&A", category: "memory" },
 { id: "branching", num: 8, icon: "🌳", label: "Branch Tree", shortDesc: "Parallel chat forks, LCA diff & Mermaid tree", category: "memory" },
 { id: "context", num: 9, icon: "🗜️", label: "Context Compress", shortDesc: "Token budget optimizer & code-safe digest", category: "memory" },
 { id: "workflows", num: 10, icon: "⚡", label: "/Slash Workflows", shortDesc: "Reusable multi-step /command pipelines", category: "memory" },
-​// Group 3: Code, Multimodal & Data (11-15)
+// Group 3: Code, Multimodal & Data (11-15)
 { id: "canvas", num: 11, icon: "🎨", label: "Live Canvas", shortDesc: "Sandboxed HTML/SVG/Mermaid/React preview", category: "studio" },
 { id: "repo_analyzer", num: 12, icon: "🔍", label: "Repo Analyzer", shortDesc: "GitHub tree indexer, bug scan & PR patches", category: "studio" },
 { id: "voice_mode", num: 13, icon: "🎙️", label: "Pro Voice Mode", shortDesc: "English/Hinglish Whisper+Kokoro voice studio", category: "studio" },
 { id: "vision_debug", num: 14, icon: "👁️", label: "Vision Debugger", shortDesc: "Ctrl+V error screenshot fixer & UI-to-code", category: "studio" },
 { id: "data_analyst", num: 15, icon: "📊", label: "Data Analyst", shortDesc: "CSV/Excel/JSON charts & Python sandbox", category: "studio" },
-​// Group 4: Routing, Trust & Infra (16-20)
+// Group 4: Routing, Trust & Infra (16-20)
 { id: "hybrid_router", num: 16, icon: "🧭", label: "Auto-Router", shortDesc: "Complexity classifier, cache & circuit breaker", category: "trust" },
 { id: "hallucination", num: 17, icon: "🛡️", label: "Fact Checker", shortDesc: "Claim-by-claim NLI grounding & auto-rewrite", category: "trust" },
 { id: "eval_arena", num: 18, icon: "🏆", label: "Eval Arena", shortDesc: "Side-by-side LLM battle, Blind ELO & rubrics", category: "trust" },
 { id: "firewall", num: 19, icon: "🔐", label: "PII Firewall", shortDesc: "DPDP Aadhaar/PAN/UPI vault & injection guard", category: "trust" },
 { id: "model_hub", num: 20, icon: "🚀", label: "Model Hub", shortDesc: "VRAM calculator & 1-click GPU cluster deploy", category: "trust" },
 ];
-​const STUDIO_CATEGORY_LABELS: Record<StudioToolMeta["category"], string> = {
+const STUDIO_CATEGORY_LABELS: Record<StudioToolMeta["category"], string> = {
 agents: "Agents & Research (1–5)",
 memory: "Memory & Chat Power (6–10)",
 studio: "Code, Multimodal & Data (11–15)",
 trust: "Routing, Trust & Infra (16–20)",
 };
-​const QUICK_SLASH_COMMANDS = [
+const QUICK_SLASH_COMMANDS = [
 { cmd: "/audit", hint: "Code & OWASP security audit" },
 { cmd: "/fix-ts", hint: "Next.js 15 & TypeScript error fix" },
 { cmd: "/hinglish-post", hint: "Viral Hinglish LinkedIn/X post" },
@@ -163,67 +163,67 @@ trust: "Routing, Trust & Infra (16–20)",
 { cmd: "/sql-opt", hint: "PostgreSQL + pgvector query optimizer" },
 { cmd: "/pitch", hint: "10-slide startup pitch blueprint" },
 ];
-​const DEFAULT_LUMO_MODELS: LumoModelCard[] = [
-{
-id: "lumo-lite",
-displayName: "LUMO Lite",
-badge: "Fast",
-description: "Low-latency responses for quick everyday questions and drafting.",
-contextWindow: "32K context",
-maxOutputTokens: 4096,
-allowedThinkingModes: ["fast", "balanced"],
-available: true,
-},
-{
-id: "lumo-pro",
-displayName: "LUMO Pro",
-badge: "Balanced",
-description: "Balanced reasoning, coding, analysis, and multimodal understanding.",
-contextWindow: "64K context",
-maxOutputTokens: 8192,
-allowedThinkingModes: ["fast", "balanced", "deep"],
-available: true,
-},
-{
-id: "lumo-pro-ultra",
-displayName: "LUMO Pro Ultra",
-badge: "Deep",
-description: "Extended multi-step reasoning, architecture design, and long documents.",
-contextWindow: "128K context",
-maxOutputTokens: 16384,
-allowedThinkingModes: ["balanced", "deep", "high"],
-available: true,
-},
-{
-id: "lumo-max",
-displayName: "LUMO Max",
-badge: "Flagship",
-description: "Maximum-precision synthesis for complex research and software engineering.",
-contextWindow: "128K context",
-maxOutputTokens: 32768,
-allowedThinkingModes: ["deep", "high"],
-available: true,
-},
+const DEFAULT_LUMO_MODELS: LumoModelCard[] = [
+  {
+    id: "lumo-lite",
+    displayName: "LUMO Lite",
+    badge: "Fast • 512 tok",
+    description: "Fast, concise answers for everyday questions & basic coding (max 512 tokens, ~60 lines).",
+    contextWindow: "128K context",
+    maxOutputTokens: 512,
+    allowedThinkingModes: ["fast", "standard"],
+    available: true,
+  },
+  {
+    id: "lumo-pro",
+    displayName: "LUMO Pro",
+    badge: "Balanced • 4K tok",
+    description: "Advanced coding, debugging, explanations & longer reasoning (max 4,096 tokens, ~1,500 lines).",
+    contextWindow: "128K context",
+    maxOutputTokens: 4096,
+    allowedThinkingModes: ["fast", "standard", "high"],
+    available: true,
+  },
+  {
+    id: "lumo-pro-ultra",
+    displayName: "LUMO Pro Ultra",
+    badge: "Deep • 16K tok",
+    description: "Complex programming, multi-step reasoning & large codegen (max 16,384 tokens, ~5,000 lines).",
+    contextWindow: "128K context",
+    maxOutputTokens: 16384,
+    allowedThinkingModes: ["standard", "high"],
+    available: true,
+  },
+  {
+    id: "lumo-argon-ultra",
+    displayName: "LUMO Argon Ultra",
+    badge: "Flagship • Max Capacity",
+    description: "Highest practical generation capacity via NVIDIA Nemotron 3 Ultra with controlled continuation.",
+    contextWindow: "128K context",
+    maxOutputTokens: 32768,
+    allowedThinkingModes: ["high"],
+    available: true,
+  },
 ];
-​const EXT_MAP: Record<string, string> = {
+const EXT_MAP: Record<string, string> = {
 python: "py", py: "py", javascript: "js", js: "js", typescript: "ts", ts: "ts",
 tsx: "tsx", jsx: "jsx", html: "html", css: "css", json: "json", sql: "sql",
 bash: "sh", sh: "sh", java: "java", c: "c", cpp: "cpp", "c++": "cpp",
 go: "go", rust: "rs", php: "php", yaml: "yml", markdown: "md", md: "md",
 svg: "svg", mermaid: "mmd",
 };
-​const CANVAS_PREVIEWABLE_LANGS = new Set(["html", "svg", "mermaid", "jsx", "tsx"]);
+const CANVAS_PREVIEWABLE_LANGS = new Set(["html", "svg", "mermaid", "jsx", "tsx"]);
 const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
-​/* ============================================================================
+/* ============================================================================
 AUTO-FEATURE DETECTOR, INTERACTIVE POLL BUILDER & SMART FOLLOW-UP ENGINE
 ============================================================================ */
-​function detectAutoFeature(
+function detectAutoFeature(
 text: string,
 attachments: ChatAttachment[]
 ): AutoDetectedFeature | null {
 const clean = (text || "").trim();
 const lower = clean.toLowerCase();
-​if (attachments.some((a) => a.type === "image")) {
+if (attachments.some((a) => a.type === "image")) {
 return {
 toolId: "vision_debug",
 icon: "👁️",
@@ -312,7 +312,7 @@ visualTheme: "shield",
 }
 return null;
 }
-​function buildInteractivePoll(
+function buildInteractivePoll(
 userPrompt: string,
 assistantReply: string
 ): InteractivePoll | null {
@@ -322,16 +322,16 @@ const isDecisionPrompt =
 userPrompt
 );
 if (!isDecisionPrompt) return null;
-​// Try extracting explicit "X vs Y" subjects from the user prompt
+// Try extracting explicit "X vs Y" subjects from the user prompt
 const vsMatch = userPrompt.match(
 /([A-Za-z0-9.+#- ]{2,34}?)\s+(?:vs.?|versus|or|ya)\s+([A-Za-z0-9.+#- ]{2,34})/i
 );
-​// Try extracting numbered or lettered headings from the reply
+// Try extracting numbered or lettered headings from the reply
 const optionMatches = Array.from(
 assistantReply.matchAll(/(?:^|\n)\s*(?:?)?(?:Option\s*[A-C1-3]|Approach\s*[1-3]|[1-3].)\s*[:-)]?\s*([^\n*]{4,60})/gi)
 ).slice(0, 3);
-​let options: InteractivePollOption[] = [];
-​if (vsMatch) {
+let options: InteractivePollOption[] = [];
+if (vsMatch) {
 const a = vsMatch[1].trim();
 const b = vsMatch[2].trim().replace(/[?.!,]+$/, "");
 options = [
@@ -375,27 +375,27 @@ summary: "Explore the alternative option with trade-offs & code",
 },
 ];
 }
-​if (options.length < 2) return null;
+if (options.length < 2) return null;
 return {
 question: "Kaunsa option lock karke aage proceed karna hai?",
 options,
 };
 }
-​function buildSmartFollowUps(
+function buildSmartFollowUps(
 assistantReply: string,
 userPrompt: string
 ): SmartFollowUpAction[] {
 const actions: SmartFollowUpAction[] = [];
 const hasCode = assistantReply.includes(CODE_FENCE);
 const lower = (assistantReply + " " + userPrompt).toLowerCase();
-​actions.push({
+actions.push({
 id: "proceed",
 icon: "➡️",
 label: "Proceed Step-by-Step",
 kind: "prompt",
 prompt: "Aage proceed karo — next step ka complete actionable implementation do.",
 });
-​if (hasCode) {
+if (hasCode) {
 actions.push({
 id: "canvas",
 icon: "🎨",
@@ -419,7 +419,7 @@ kind: "prompt",
 prompt: "Is solution ka complete production-ready code bana kar do.",
 });
 }
-​if (/\b(vs|compare|option|better|choice|decision)\b/i.test(lower)) {
+if (/\b(vs|compare|option|better|choice|decision)\b/i.test(lower)) {
 actions.push({
 id: "council",
 icon: "⚖️",
@@ -436,19 +436,19 @@ kind: "tool",
 toolId: "hallucination",
 });
 }
-​actions.push({
+actions.push({
 id: "hinglish",
 icon: "✨",
 label: "Short Hinglish Summary",
 kind: "prompt",
 prompt: "Is poore answer ko 5 crisp Hinglish bullet points mein summarize karo.",
 });
-​return actions.slice(0, 4);
+return actions.slice(0, 4);
 }
-​/* ============================================================================
+/* ============================================================================
 ANIMATED NEURAL THINKING VISUALIZER (Stage-Aware & Context-Themed)
 ============================================================================ */
-​const THEME_ACCENTS: Record<VisualTheme, { primary: string; secondary: string; label: string }> = {
+const THEME_ACCENTS: Record<VisualTheme, { primary: string; secondary: string; label: string }> = {
 default: { primary: "#3b82f6", secondary: "#818cf8", label: "Neural Synthesis" },
 research: { primary: "#06b6d4", secondary: "#38bdf8", label: "Deep Research Scan" },
 canvas: { primary: "#f97316", secondary: "#fbbf24", label: "Interactive Canvas" },
@@ -456,7 +456,7 @@ council: { primary: "#a855f7", secondary: "#ec4899", label: "Multi-Agent Council
 shield: { primary: "#22c55e", secondary: "#10b981", label: "Zero-Trust Shield" },
 data: { primary: "#eab308", secondary: "#f97316", label: "Data & Analytics" },
 };
-​const NeuralThinkingVisualizer: React.FC<{
+const NeuralThinkingVisualizer: React.FC<{
 themeKey: VisualTheme;
 stageLabel: string;
 firewallEnabled: boolean;
@@ -478,7 +478,7 @@ const stages = [
 { icon: "🧭", label: "Router", active: autoRouteEnabled },
 { icon: "✦", label: accent.label, active: true },
 ];
-​return (
+return (
 <div
 className="lumo-anim-msg-ai"
 style={{
@@ -535,7 +535,7 @@ className="lumo-orbit-ccw"
 </svg>
 </div>
 )}
-​<div style={{ flex: 1 }}>
+<div style={{ flex: 1 }}>
 <div style={{ fontSize: 13.5, fontWeight: 700, color: accent.primary }}>
 {stageLabel || "LUMO is thinking…"}
 </div>
@@ -544,7 +544,7 @@ Real-time 3-stage intelligence pipeline active
 </div>
 </div>
 </div>
-​<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
 {stages.map((st, idx) => {
 const isCurrent = idx === activeStageIndex;
 const isDone = idx < activeStageIndex;
@@ -584,10 +584,10 @@ transition: "all 0.25s ease",
 </div>
 );
 };
-​/* ============================================================================
+/* ============================================================================
 SUB-COMPONENT: CODE BLOCK CARD (Copy, Download, Collapse, Fullscreen, Canvas)
 ============================================================================ */
-​const CodeBlockCard: React.FC<{
+const CodeBlockCard: React.FC<{
 lang: string;
 code: string;
 isStreaming?: boolean;
@@ -601,13 +601,13 @@ const lines = code.split("\n");
 const cleanLang = (lang || "text").toLowerCase();
 const ext = EXT_MAP[cleanLang] || "txt";
 const filename = lumo_code.${ext};
-​const copyCodeOnly = () => {
+const copyCodeOnly = () => {
 navigator.clipboard?.writeText(code);
 setCopied(true);
 setTimeout(() => setCopied(false), 1800);
 onToast(Copied ${lines.length} lines of ${cleanLang.toUpperCase()});
 };
-​const downloadCode = () => {
+const downloadCode = () => {
 const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
 const url = URL.createObjectURL(blob);
 const a = document.createElement("a");
@@ -617,7 +617,7 @@ a.click();
 URL.revokeObjectURL(url);
 onToast(Downloaded ${filename});
 };
-​return (
+return (
 <div
 className="lumo-code-box"
 style={
@@ -689,7 +689,7 @@ style={codeHdrBtnStyle}
 </button>
 </div>
 </div>
-​{!collapsed && (
+{!collapsed && (
 <pre
 style={{
 margin: 0,
@@ -723,10 +723,10 @@ fontSize: 12,
 </div>
 );
 };
-​/* ============================================================================
+/* ============================================================================
 ADVANCED RESPONSE RENDERING ENGINE (Markdown, Tables, Lists, Callouts, Code)
 ============================================================================ */
-​function renderInlineMarkdown(text: string): React.ReactNode[] {
+function renderInlineMarkdown(text: string): React.ReactNode[] {
 const inlineRe = new RegExp(
 "(\u0060[^\u0060]+\u0060|\\[^]+\\|\[^]+\|\[[^\]]+\]\([^)]+\))",
 "g"
@@ -772,13 +772,13 @@ style={{ color: "var(--lumo-primary)", textDecoration: "underline" }}
 return <React.Fragment key={idx}>{tok}</React.Fragment>;
 });
 }
-​function renderRichMarkdownBlock(text: string): React.ReactNode {
+function renderRichMarkdownBlock(text: string): React.ReactNode {
 const lines = text.split("\n");
 const elements: React.ReactNode[] = [];
 let i = 0;
-​while (i < lines.length) {
+while (i < lines.length) {
 const line = lines[i];
-​if (
+if (
 line.trim().startsWith("|") &&
 i + 1 < lines.length &&
 /^\s*|?[\s:-]+|[\s|:-]+\s*/.test(lines[i + 1])
@@ -841,7 +841,7 @@ borderBottom: "1px solid var(--lumo-border-subtle)",
 );
 continue;
 }
-​if (line.startsWith("### ")) {
+if (line.startsWith("### ")) {
 elements.push(
 <h3 key={h3-${i}} style={{ fontSize: 17, fontWeight: 700, margin: "12px 0 6px" }}>
 {renderInlineMarkdown(line.slice(4))}
@@ -925,7 +925,7 @@ if (!line.trim()) {
 i++;
 continue;
 }
-​elements.push(
+elements.push(
 <p key={p-${i}} style={{ margin: "6px 0", fontSize: 15.5, lineHeight: 1.68 }}>
 {renderInlineMarkdown(line)}
 </p>
@@ -934,7 +934,7 @@ i++;
 }
 return elements;
 }
-​function renderFormattedMessage(
+function renderFormattedMessage(
 text: string,
 onToast: (m: string) => void,
 isStreaming = false,
@@ -964,10 +964,10 @@ onOpenCanvas={onOpenCanvas}
 return <div key={i}>{renderRichMarkdownBlock(blk)}</div>;
 });
 }
-​/* ============================================================================
+/* ============================================================================
 MAIN COMPONENT: SLEEK ANIMATED 20-FEATURE LUMO CHAT WORKSPACE
 ============================================================================ */
-​export const LumoChatWorkspace: React.FC<{
+export const LumoChatWorkspace: React.FC<{
 conversationId?: string;
 initialTitle?: string;
 initialMessages?: ChatMessageNode[];
@@ -979,7 +979,7 @@ const router = useRouter();
 const { theme, setTheme } = useTheme();
 const { user } = useAuth();
 const activeUserId = user?.id || "default";
-​const availableModels: LumoModelCard[] = useMemo(() => {
+const availableModels: LumoModelCard[] = useMemo(() => {
 const byId = new Map(DEFAULT_LUMO_MODELS.map((m) => [m.id, m]));
 if (Array.isArray(LUMO_OFFICIAL_MODELS)) {
 LUMO_OFFICIAL_MODELS.forEach((m: any) => {
@@ -999,14 +999,14 @@ available: true,
 }
 return Array.from(byId.values());
 }, []);
-​// Top Bar & Model Controls
+// Top Bar & Model Controls
 const [modelSlug, setModelSlug] = useState("lumo-pro");
 const [modelMenuOpen, setModelMenuOpen] = useState(false);
 const [threeDotOpen, setThreeDotOpen] = useState(false);
 const [think, setThink] = useState("balanced");
 const [responseLength, setResponseLength] = useState<ResponseLengthMode>("balanced");
 const [webSearch, setWebSearch] = useState(false);
-​// Wired 3-Stage Auto-Intelligence Pipeline (Features #19, #6, #16)
+// Wired 3-Stage Auto-Intelligence Pipeline (Features #19, #6, #16)
 const [firewallEnabled, setFirewallEnabled] = useState(true);
 const [memoryEnabled, setMemoryEnabled] = useState(true);
 const [autoRouteEnabled, setAutoRouteEnabled] = useState(true);
@@ -1015,16 +1015,16 @@ const [lastPipelineBadge, setLastPipelineBadge] = useState<PipelineRunBadge | nu
 const [pipelinePhaseIdx, setPipelinePhaseIdx] = useState(0);
 const [activeVisualTheme, setActiveVisualTheme] = useState<VisualTheme>("default");
 const [composerFocused, setComposerFocused] = useState(false);
-​// Active Composer Feature Pill (e.g. Canvas ×) & 20-Tool Studio Drawer
+// Active Composer Feature Pill (e.g. Canvas ×) & 20-Tool Studio Drawer
 const [pinnedFeature, setPinnedFeature] = useState<StudioToolId | null>(null);
 const [toolsDrawerOpen, setToolsDrawerOpen] = useState(false);
 const [toolsFilter, setToolsFilter] = useState("");
 const [activeStudioTool, setActiveStudioTool] = useState<StudioToolId | null>(null);
-​// Interactive Poll Selections & Inline Fact Check (Feature #17)
+// Interactive Poll Selections & Inline Fact Check (Feature #17)
 const [selectedPollChoice, setSelectedPollChoice] = useState<Record<string, string>>({});
 const [factCheckMap, setFactCheckMap] = useState<Record<string, InlineFactCheckResult>>({});
 const [checkingMsgId, setCheckingMsgId] = useState<string | null>(null);
-​// Composer, Sidebar & Message Actions State
+// Composer, Sidebar & Message Actions State
 const [input, setInput] = useState("");
 const [toast, setToast] = useState<string | null>(null);
 const [plusOpen, setPlusOpen] = useState(false);
@@ -1040,18 +1040,18 @@ const [detailsModalMsg, setDetailsModalMsg] = useState<ChatMessageNode | null>(n
 const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
 const [editingText, setEditingText] = useState("");
 const [showScrollBottom, setShowScrollBottom] = useState(false);
-​// Voice Typing (3-Stage) & Live Voice Talk State
+// Voice Typing (3-Stage) & Live Voice Talk State
 const [voiceStage, setVoiceStage] = useState<VoiceTypingStage>("idle");
 const [recordingSeconds, setRecordingSeconds] = useState(0);
 const [waveformBars, setWaveformBars] = useState<number[]>(Array(20).fill(14));
 const [transcriptPreview, setTranscriptPreview] = useState("");
 const [voiceError, setVoiceError] = useState<string | null>(null);
-​const [voiceTalkOpen, setVoiceTalkOpen] = useState(false);
+const [voiceTalkOpen, setVoiceTalkOpen] = useState(false);
 const [voiceOrbState, setVoiceOrbState] = useState<VoiceOrbState>("idle");
 const [voiceTalkCaption, setVoiceTalkCaption] = useState("Tap the orb to start talking with LUMO");
 const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
 const [ttsRate] = useState(1.0);
-​// Refs
+// Refs
 const endRef = useRef<HTMLDivElement | null>(null);
 const imgInputRef = useRef<HTMLInputElement | null>(null);
 const camInputRef = useRef<HTMLInputElement | null>(null);
@@ -1062,10 +1062,12 @@ const rafRef = useRef<number | null>(null);
 const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 const recognitionRef = useRef<any>(null);
 const voiceTalkActiveRef = useRef<boolean>(false);
-​const {
+const {
 activeBranch,
 activeConversationId,
 streamingContent,
+  streamingReasoning,
+  continuationPart,
 isStreaming,
 processingStage,
 error,
@@ -1095,22 +1097,22 @@ deleteProject,
 savePrompt,
 saveResponse,
 } = useLumoChat({ conversationId, initialMessages });
-​const showToast = useCallback((msg: string) => {
+const showToast = useCallback((msg: string) => {
 setToast(msg);
 setTimeout(() => setToast(null), 2400);
 }, []);
-​const openStudioTool = useCallback((toolId: StudioToolId) => {
+const openStudioTool = useCallback((toolId: StudioToolId) => {
 setToolsDrawerOpen(false);
 setThreeDotOpen(false);
 setModelMenuOpen(false);
 setPlusOpen(false);
 setActiveStudioTool(toolId);
 }, []);
-​const autoDetected = useMemo(
+const autoDetected = useMemo(
 () => (autoApplyEnabled ? detectAutoFeature(input, attachments) : null),
 [autoApplyEnabled, input, attachments]
 );
-​// Close overlays on Escape
+// Close overlays on Escape
 useEffect(() => {
 const onKey = (e: KeyboardEvent) => {
 if (e.key === "Escape") {
@@ -1124,15 +1126,15 @@ else if (modelMenuOpen) setModelMenuOpen(false);
 window.addEventListener("keydown", onKey);
 return () => window.removeEventListener("keydown", onKey);
 }, [activeStudioTool, toolsDrawerOpen, plusOpen, threeDotOpen, modelMenuOpen]);
-​useEffect(() => {
+useEffect(() => {
 if (typeof window === "undefined") return;
 const sm = window.localStorage.getItem("lumo_selected_model");
 if (sm && availableModels.some((m) => m.id === sm)) setModelSlug(sm);
 }, [availableModels]);
-​useEffect(() => {
+useEffect(() => {
 endRef.current?.scrollIntoView({ behavior: "smooth" });
 }, [activeBranch.length, streamingContent, isStreaming]);
-​const cleanupAudio = useCallback(() => {
+const cleanupAudio = useCallback(() => {
 if (rafRef.current) cancelAnimationFrame(rafRef.current);
 rafRef.current = null;
 if (timerRef.current) clearInterval(timerRef.current);
@@ -1150,7 +1152,7 @@ audioCtxRef.current.close().catch(() => {});
 }
 audioCtxRef.current = null;
 }, []);
-​useEffect(() => {
+useEffect(() => {
 return () => {
 voiceTalkActiveRef.current = false;
 cleanupAudio();
@@ -1159,9 +1161,9 @@ window.speechSynthesis.cancel();
 }
 };
 }, [cleanupAudio]);
-​const curModel =
+const curModel =
 availableModels.find((m) => m.id === modelSlug) || availableModels[1] || availableModels[0];
-​/* ---------------- INLINE FACT CHECKER (FEATURE #17) ---------------- */
+/* ---------------- INLINE FACT CHECKER (FEATURE #17) ---------------- */
 const runInlineFactCheck = async (msg: ChatMessageNode) => {
 if (checkingMsgId) return;
 setCheckingMsgId(msg.id);
@@ -1194,7 +1196,7 @@ openStudioTool("hallucination");
 setCheckingMsgId(null);
 }
 };
-​/* ---------------- SPEAK TEXT ALOUD (TTS) ---------------- /
+/* ---------------- SPEAK TEXT ALOUD (TTS) ---------------- /
 const speakText = useCallback(
 (text: string, msgId?: string, onDone?: () => void) => {
 if (typeof window === "undefined" || !("speechSynthesis" in window)) {
@@ -1226,30 +1228,30 @@ window.speechSynthesis.speak(utter);
 },
 [ttsRate]
 );
-​const stopSpeaking = useCallback(() => {
+const stopSpeaking = useCallback(() => {
 if (typeof window !== "undefined" && "speechSynthesis" in window) {
 window.speechSynthesis.cancel();
 }
 setSpeakingMsgId(null);
 setVoiceOrbState("idle");
 }, []);
-​/* ---------------- HANDS-FREE LIVE VOICE TALK ---------------- */
+/* ---------------- HANDS-FREE LIVE VOICE TALK ---------------- */
 const startLiveVoiceTurn = useCallback(async () => {
 setVoiceError(null);
 const SpeechRec =
 typeof window !== "undefined" &&
 ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
-​if (!SpeechRec) {
+if (!SpeechRec) {
 setVoiceOrbState("error");
 setVoiceTalkCaption("Speech recognition is not supported in this browser. Try Chrome.");
 return;
 }
-​stopSpeaking();
+stopSpeaking();
 cleanupAudio();
 voiceTalkActiveRef.current = true;
 setVoiceOrbState("listening");
 setVoiceTalkCaption("Listening… speak now");
-​try {
+try {
 if (navigator.mediaDevices?.getUserMedia) {
 const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 mediaStreamRef.current = stream;
@@ -1276,12 +1278,12 @@ tick();
 } catch {
 // Proceed with SpeechRecognition even if waveform fails
 }
-​const rec = new SpeechRec();
+const rec = new SpeechRec();
 rec.continuous = false;
 rec.interimResults = true;
 rec.lang = "en-IN";
 let finalSpoken = "";
-​rec.onresult = (event: any) => {
+rec.onresult = (event: any) => {
 let interim = "";
 for (let i = 0; i < event.results.length; i++) {
 const t = event.results[i][0].transcript;
@@ -1291,12 +1293,12 @@ else interim += t;
 const display = (finalSpoken + interim).trim();
 if (display) setVoiceTalkCaption(“${display}”);
 };
-​rec.onerror = () => {
+rec.onerror = () => {
 cleanupAudio();
 setVoiceOrbState("idle");
 setVoiceTalkCaption("Tap the orb to speak again");
 };
-​rec.onend = async () => {
+rec.onend = async () => {
 cleanupAudio();
 const spoken = finalSpoken.trim();
 if (!spoken || !voiceTalkActiveRef.current) {
@@ -1319,17 +1321,17 @@ setVoiceOrbState("idle");
 setVoiceTalkCaption("Tap the orb to speak");
 }
 };
-​recognitionRef.current = rec;
+recognitionRef.current = rec;
 rec.start();
 }, [cleanupAudio, modelSlug, sendMessage, speakText, stopSpeaking, think, webSearch]);
-​const closeVoiceTalk = () => {
+const closeVoiceTalk = () => {
 voiceTalkActiveRef.current = false;
 cleanupAudio();
 stopSpeaking();
 setVoiceTalkOpen(false);
 setVoiceOrbState("idle");
 };
-​/* ---------------- 3-STAGE VOICE TYPING ---------------- */
+/* ---------------- 3-STAGE VOICE TYPING ---------------- */
 const startVoiceTyping = async () => {
 setVoiceError(null);
 if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
@@ -1358,10 +1360,10 @@ setWaveformBars(bars);
 rafRef.current = requestAnimationFrame(tick);
 };
 tick();
-​setRecordingSeconds(0);
+setRecordingSeconds(0);
 setVoiceStage("recording");
 timerRef.current = setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
-​const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 if (SpeechRec) {
 const rec = new SpeechRec();
 rec.continuous = true;
@@ -1380,17 +1382,17 @@ setVoiceError("Microphone permission denied.");
 setVoiceStage("idle");
 }
 };
-​const finishVoiceTyping = () => {
+const finishVoiceTyping = () => {
 cleanupAudio();
 setVoiceStage("preview");
 };
-​const cancelVoiceTyping = () => {
+const cancelVoiceTyping = () => {
 cleanupAudio();
 setVoiceStage("idle");
 setTranscriptPreview("");
 setRecordingSeconds(0);
 };
-​const handleFilesPicked = (files: FileList | null, forceType?: "image" | "file") => {
+const handleFilesPicked = (files: FileList | null, forceType?: "image" | "file") => {
 if (!files || !files.length) return;
 Array.from(files).forEach((f) => {
 if (f.size > MAX_FILE_SIZE_BYTES) {
@@ -1419,31 +1421,31 @@ else reader.readAsText(f);
 });
 setPlusOpen(false);
 };
-​/* ---------------- WIRED 3-STAGE PRE-SEND PIPELINE + AUTO-APPLY ---------------- */
+/* ---------------- WIRED 3-STAGE PRE-SEND PIPELINE + AUTO-APPLY ---------------- */
 const sendWithPipeline = async (overridePrompt?: string) => {
 const rawText = (overridePrompt ?? input).trim();
 const curAtts = overridePrompt ? [] : [...attachments];
 if ((!rawText && !curAtts.length) || isStreaming) return;
-​let promptToSend = rawText;
+let promptToSend = rawText;
 if (!overridePrompt) {
 setInput("");
 setAttachments([]);
 }
 setPlusOpen(false);
-​const detected = autoApplyEnabled ? detectAutoFeature(promptToSend, curAtts) : null;
+const detected = autoApplyEnabled ? detectAutoFeature(promptToSend, curAtts) : null;
 setActiveVisualTheme(detected?.visualTheme || (pinnedFeature === "canvas" ? "canvas" : "default"));
-​let effectiveModel = modelSlug;
+let effectiveModel = modelSlug;
 let effectiveThink = think;
 let effectiveWebSearch = webSearch;
 const badge: PipelineRunBadge = {};
-​if (detected) {
+if (detected) {
 badge.autoAppliedFeature = ${detected.icon} ${detected.label};
 if (detected.toolId === "deep_research") effectiveWebSearch = true;
 } else if (pinnedFeature) {
 const pinnedMeta = STUDIO_TOOLS.find((t) => t.id === pinnedFeature);
 if (pinnedMeta) badge.autoAppliedFeature = ${pinnedMeta.icon} ${pinnedMeta.label};
 }
-​// Stage 1: Feature #19 — Zero-Trust PII Firewall & Injection Guard
+// Stage 1: Feature #19 — Zero-Trust PII Firewall & Injection Guard
 setPipelinePhaseIdx(0);
 if (firewallEnabled && promptToSend) {
 try {
@@ -1476,10 +1478,10 @@ showToast(🔐 Redacted ${badge.piiVaulted} sensitive PII item(s));
 // Non-blocking fallback
 }
 }
-​// Stage 2 (Memory) & Stage 3 (Hybrid Auto-Router)
+// Stage 2 (Memory) & Stage 3 (Hybrid Auto-Router)
 setPipelinePhaseIdx(1);
 const parallelTasks: Promise<void>[] = [];
-​if (memoryEnabled && promptToSend) {
+if (memoryEnabled && promptToSend) {
 parallelTasks.push(
 (async () => {
 try {
@@ -1512,7 +1514,7 @@ text: promptToSend,
 })()
 );
 }
-​if (autoRouteEnabled && promptToSend) {
+if (autoRouteEnabled && promptToSend) {
 parallelTasks.push(
 (async () => {
 try {
@@ -1542,13 +1544,13 @@ badge.complexityScore = rtData.decision.complexity_score;
 })()
 );
 }
-​if (parallelTasks.length > 0) {
+if (parallelTasks.length > 0) {
 setPipelinePhaseIdx(2);
 await Promise.all(parallelTasks);
 }
-​setPipelinePhaseIdx(3);
+setPipelinePhaseIdx(3);
 setLastPipelineBadge(badge);
-​await sendMessage(
+await sendMessage(
 promptToSend,
 effectiveModel,
 effectiveThink,
@@ -1557,7 +1559,7 @@ effectiveWebSearch,
 responseLength
 );
 };
-​const exportMarkdown = (msg: ChatMessageNode) => {
+const exportMarkdown = (msg: ChatMessageNode) => {
 const blob = new Blob([msg.content], { type: "text/markdown;charset=utf-8" });
 const url = URL.createObjectURL(blob);
 const a = document.createElement("a");
@@ -1567,7 +1569,7 @@ a.click();
 URL.revokeObjectURL(url);
 showToast("Exported as Markdown");
 };
-​const exportPDF = (msg: ChatMessageNode) => {
+const exportPDF = (msg: ChatMessageNode) => {
 const win = window.open("", "_blank", "width=800,height=600");
 if (!win) {
 showToast("Allow popups to export PDF");
@@ -1580,7 +1582,7 @@ win.document.write(
 win.document.close();
 win.print();
 };
-​const shareAnswer = (content: string) => {
+const shareAnswer = (content: string) => {
 if (typeof navigator !== "undefined" && (navigator as any).share) {
 (navigator as any).share({ title: "LUMO AI", text: content }).catch(() => {});
 } else {
@@ -1588,7 +1590,7 @@ navigator.clipboard?.writeText(content);
 showToast("Copied response to share");
 }
 };
-​const filteredConversations = useMemo(() => {
+const filteredConversations = useMemo(() => {
 return conversations
 .filter((c) => (showArchived ? c.archived : !c.archived))
 .filter((c) => (activeProjectId ? c.projectId === activeProjectId : true))
@@ -1597,12 +1599,12 @@ searchQuery.trim() ? c.title.toLowerCase().includes(searchQuery.toLowerCase()) :
 )
 .sort((a, b) => Number(b.pinned) - Number(a.pinned));
 }, [conversations, showArchived, activeProjectId, searchQuery]);
-​const filteredSlashCommands = useMemo(() => {
+const filteredSlashCommands = useMemo(() => {
 if (!input.startsWith("/") || input.includes("\n")) return [];
 const token = input.split(" ")[0].toLowerCase();
 return QUICK_SLASH_COMMANDS.filter((c) => c.cmd.startsWith(token));
 }, [input]);
-​const filteredStudioTools = useMemo(() => {
+const filteredStudioTools = useMemo(() => {
 const q = toolsFilter.trim().toLowerCase();
 if (!q) return STUDIO_TOOLS;
 return STUDIO_TOOLS.filter(
@@ -1612,10 +1614,10 @@ t.shortDesc.toLowerCase().includes(q) ||
 String(t.num) === q
 );
 }, [toolsFilter]);
-​const renderActiveStudioModal = () => {
+const renderActiveStudioModal = () => {
 if (!activeStudioTool) return null;
 const onClose = () => setActiveStudioTool(null);
-​let panelNode: React.ReactNode = null;
+let panelNode: React.ReactNode = null;
 switch (activeStudioTool) {
 case "deep_research":
 panelNode = <DeepResearchPanel modelSlug={modelSlug} onClose={onClose} />;
@@ -1686,7 +1688,7 @@ case "model_hub":
 panelNode = <ModelHubPanel onClose={onClose} />;
 break;
 }
-​return (
+return (
 <div
 role="dialog"
 aria-modal="true"
@@ -1715,11 +1717,11 @@ style={{ width: "100%", maxWidth: 960, margin: "0 auto" }}
 </div>
 );
 };
-​const hasTypedInput = Boolean(input.trim() || attachments.length > 0);
+const hasTypedInput = Boolean(input.trim() || attachments.length > 0);
 const pinnedToolMeta = pinnedFeature
 ? STUDIO_TOOLS.find((t) => t.id === pinnedFeature) || null
 : null;
-​return (
+return (
 <div
 style={{
 display: "flex",
@@ -1733,9 +1735,9 @@ overflow: "hidden",
 >
 {/* HARDWARE-ACCELERATED ANIMATION KEYFRAMES */}
 <style>{@keyframes lumoAuroraFlow { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } } @keyframes lumoSlideUpSpring { 0% { opacity: 0; transform: translateY(14px) scale(0.985); } 100% { opacity: 1; transform: translateY(0) scale(1); } } @keyframes lumoSlideRightSpring { 0% { opacity: 0; transform: translateX(14px) scale(0.98); } 100% { opacity: 1; transform: translateX(0) scale(1); } } @keyframes lumoOrbitCW { from { transform: rotate(0deg); transform-origin: 18px 18px; } to { transform: rotate(360deg); transform-origin: 18px 18px; } } @keyframes lumoOrbitCCW { from { transform: rotate(360deg); transform-origin: 18px 18px; } to { transform: rotate(0deg); transform-origin: 18px 18px; } } @keyframes lumoCorePulse { 0%, 100% { opacity: 0.7; transform: scale(0.85); transform-origin: 18px 18px; } 50% { opacity: 1; transform: scale(1.2); transform-origin: 18px 18px; } } @keyframes lumoEqDance { 0%, 100% { height: 28%; } 50% { height: 96%; } } @keyframes lumoSonarRipple { 0% { transform: scale(0.95); opacity: 0.55; } 100% { transform: scale(1.75); opacity: 0; } } @keyframes lumoCaretBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.15; } } @keyframes lumoDrawerSlide { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: translateX(0); } } @keyframes lumoFadeIn { from { opacity: 0; } to { opacity: 1; } } .lumo-aurora-bar { height: 2.5px; width: 100%; background: linear-gradient(90deg, #2563eb, #38bdf8, #a855f7, #f97316, #2563eb); background-size: 300% 100%; animation: lumoAuroraFlow 2.2s linear infinite; } .lumo-anim-msg-user { animation: lumoSlideRightSpring 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; } .lumo-anim-msg-ai { animation: lumoSlideUpSpring 0.34s cubic-bezier(0.22, 1, 0.36, 1) both; } .lumo-orbit-cw { animation: lumoOrbitCW 1.8s linear infinite; } .lumo-orbit-ccw { animation: lumoOrbitCCW 2.4s linear infinite; } .lumo-core-pulse { animation: lumoCorePulse 1.4s ease-in-out infinite; } .lumo-eq-bar { animation: lumoEqDance 0.85s ease-in-out infinite; } .lumo-sonar-ring { animation: lumoSonarRipple 1.9s cubic-bezier(0.16, 1, 0.3, 1) infinite; } .lumo-stream-caret { display: inline-block; width: 7px; height: 15px; margin-left: 4px; border-radius: 2px; background: var(--lumo-primary); vertical-align: middle; animation: lumoCaretBlink 0.9s ease-in-out infinite; } .lumo-drawer-anim { animation: lumoDrawerSlide 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; } .lumo-modal-backdrop { animation: lumoFadeIn 0.18s ease-out both; } .lumo-modal-card { animation: lumoSlideUpSpring 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; } .lumo-chip-hover { transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease; } .lumo-chip-hover:hover { transform: translateY(-1px); border-color: var(--lumo-primary) !important; } @media (prefers-reduced-motion: reduce) { .lumo-aurora-bar, .lumo-anim-msg-user, .lumo-anim-msg-ai, .lumo-orbit-cw, .lumo-orbit-ccw, .lumo-core-pulse, .lumo-eq-bar, .lumo-sonar-ring, .lumo-stream-caret, .lumo-drawer-anim, .lumo-modal-backdrop, .lumo-modal-card { animation: none !important; } }}</style>
-​{/* TOP AURORA STREAMING INDICATOR */}
+{/* TOP AURORA STREAMING INDICATOR */}
 {isStreaming && <div className="lumo-aurora-bar" />}
-​{/* ==================== MINIMAL GEMINI-STYLE TOP BAR ==================== /}
+{/* ==================== MINIMAL GEMINI-STYLE TOP BAR ==================== /}
 <header
 style={{
 display: "flex",
@@ -1760,7 +1762,7 @@ style={topIconBtn}
 <line x1="4" y1="16" x2="20" y2="16" />
 </svg>
 </button>
-​<button
+<button
 type="button"
 onClick={() => {
 setModelMenuOpen((o) => !o);
@@ -1783,7 +1785,7 @@ cursor: "pointer",
 <span>{curModel.displayName}</span>
 <span style={{ fontSize: "0.75rem", color: "var(--lumo-text-muted)" }}>▾</span>
 </button>
-​{modelMenuOpen && (
+{modelMenuOpen && (
 <div
 className="lumo-modal-card"
 style={{
@@ -1832,7 +1834,7 @@ marginBottom: 4,
 Auto-selects optimal tier, semantic cache & failover
 </div>
 </button>
-​{availableModels.map((m) => (
+{availableModels.map((m) => (
 <button
 key={m.id}
 type="button"
@@ -1875,7 +1877,7 @@ cursor: "pointer",
 </div>
 )}
 </div>
-​{/* Right: New Chat Icon + Three-Dot Menu (Zero Clutter) */}
+{/* Right: New Chat Icon + Three-Dot Menu (Zero Clutter) */}
 <div style={{ display: "flex", alignItems: "center", gap: 6, position: "relative" }}>
 <button
 type="button"
@@ -1893,7 +1895,7 @@ style={topIconBtn}
 <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
 </svg>
 </button>
-​<button
+<button
 type="button"
 aria-label="Chat options and 20 tools"
 onClick={() => {
@@ -1908,7 +1910,7 @@ style={topIconBtn}
 <circle cx="19" cy="12" r="1.8" />
 </svg>
 </button>
-​{threeDotOpen && (
+{threeDotOpen && (
 <div
 className="lumo-modal-card"
 style={{
@@ -1941,7 +1943,7 @@ color: "var(--lumo-primary)",
 >
 ✨ Open All 20 Studio Tools
 </button>
-​<button
+<button
 type="button"
 onClick={() => {
 setThreeDotOpen(false);
@@ -1952,7 +1954,7 @@ style={menuActionStyle}
 >
 🎙️ Live Voice Talk
 </button>
-​<button
+<button
 type="button"
 onClick={() => {
 setWebSearch((w) => !w);
@@ -1962,7 +1964,7 @@ style={menuActionStyle}
 >
 🌐 Web Search: <strong>{webSearch ? "ON" : "OFF"}</strong>
 </button>
-​<div
+<div
 style={{
 borderTop: "1px solid var(--lumo-border-subtle)",
 paddingTop: 8,
@@ -2013,7 +2015,7 @@ style={menuActionStyle}
 🗜️ Compress Context
 </button>
 </div>
-​<div style={{ borderTop: "1px solid var(--lumo-border-subtle)", paddingTop: 8 }}>
+<div style={{ borderTop: "1px solid var(--lumo-border-subtle)", paddingTop: 8 }}>
 <label style={{ fontSize: 11.5, color: "var(--lumo-text-muted)", fontWeight: 600 }}>
 Thinking Mode
 </label>
@@ -2029,7 +2031,7 @@ className="mt-1 w-full px-3 py-1.5 text-xs"
 ))}
 </select>
 </div>
-​<div>
+<div>
 <label style={{ fontSize: 11.5, color: "var(--lumo-text-muted)", fontWeight: 600 }}>
 Response Length
 </label>
@@ -2043,7 +2045,7 @@ className="mt-1 w-full px-3 py-1.5 text-xs"
 <option value="detailed">Detailed</option>
 </select>
 </div>
-​<div>
+<div>
 <label style={{ fontSize: 11.5, color: "var(--lumo-text-muted)", fontWeight: 600 }}>
 Theme
 </label>
@@ -2057,7 +2059,7 @@ className="mt-1 w-full px-3 py-1.5 text-xs"
 <option value="dark">Dark</option>
 </select>
 </div>
-​<button
+<button
 type="button"
 onClick={() => {
 setThreeDotOpen(false);
@@ -2071,7 +2073,7 @@ style={menuActionStyle}
 )}
 </div>
 </header>
-​{/* TOAST */}
+{/* TOAST */}
 {toast && (
 <div
 role="status"
@@ -2093,7 +2095,7 @@ boxShadow: "var(--lumo-shadow-md)",
 ✓ {toast}
 </div>
 )}
-​{/* ==================== 20-FEATURE CATEGORIZED STUDIO DRAWER ==================== */}
+{/* ==================== 20-FEATURE CATEGORIZED STUDIO DRAWER ==================== */}
 {toolsDrawerOpen && (
 <div
 role="dialog"
@@ -2148,14 +2150,14 @@ cursor: "pointer",
 ✕
 </button>
 </div>
-​<input
+<input
 type="search"
 value={toolsFilter}
 onChange={(e) => setToolsFilter(e.target.value)}
 placeholder="🔍 Search all 20 tools (canvas, repo, firewall...)"
 className="w-full px-3 py-2 text-xs"
 />
-​{(["agents", "memory", "studio", "trust"] as const).map((cat) => {
+{(["agents", "memory", "studio", "trust"] as const).map((cat) => {
 const items = filteredStudioTools.filter((t) => t.category === cat);
 if (items.length === 0) return null;
 return (
@@ -2211,9 +2213,9 @@ gap: 3,
 </aside>
 </div>
 )}
-​{/* ACTIVE STUDIO TOOL MODAL OVERLAY */}
+{/* ACTIVE STUDIO TOOL MODAL OVERLAY */}
 {renderActiveStudioModal()}
-​{/* PROJECTS & CONVERSATIONS SIDEBAR DRAWER */}
+{/* PROJECTS & CONVERSATIONS SIDEBAR DRAWER */}
 {sidebarOpen && (
 <div
 className="lumo-modal-backdrop"
@@ -2250,7 +2252,7 @@ style={{ background: "none", border: "none", fontSize: 16, cursor: "pointer", co
 ✕
 </button>
 </div>
-​<button
+<button
 type="button"
 onClick={() => {
 createNewConversation(activeProjectId);
@@ -2261,7 +2263,7 @@ style={{ width: "100%" }}
 >
 + New Chat
 </button>
-​<button
+<button
 type="button"
 onClick={() => {
 setSidebarOpen(false);
@@ -2272,14 +2274,14 @@ style={{ width: "100%", justifyContent: "center" }}
 >
 📁 Open RAG Workspaces (#7)
 </button>
-​<input
+<input
 type="search"
 value={searchQuery}
 onChange={(e) => setSearchQuery(e.target.value)}
 placeholder="Search chats..."
 className="w-full px-3 py-2 text-xs"
 />
-​<div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+<div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
 <span style={{ fontSize: 11.5, fontWeight: 700, color: "var(--lumo-text-muted)" }}>
 PROJECTS
 </span>
@@ -2298,7 +2300,7 @@ cursor: "pointer",
 {creatingProject ? "Cancel" : "+ New"}
 </button>
 </div>
-​{creatingProject && (
+{creatingProject && (
 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
 <input
 value={newProjectName}
@@ -2331,7 +2333,7 @@ Create Project
 </button>
 </div>
 )}
-​<button
+<button
 type="button"
 onClick={() => setActiveProjectId(null)}
 style={{
@@ -2347,7 +2349,7 @@ cursor: "pointer",
 >
 All Conversations
 </button>
-​{projects.map((p) => (
+{projects.map((p) => (
 <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
 <button
 type="button"
@@ -2385,7 +2387,7 @@ style={{ background: "none", border: "none", cursor: "pointer", fontSize: 12 }}
 </button>
 </div>
 ))}
-​<div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
+<div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
 <span style={{ fontSize: 11.5, fontWeight: 700, color: "var(--lumo-text-muted)" }}>
 {showArchived ? "ARCHIVED" : "RECENT CHATS"}
 </span>
@@ -2397,7 +2399,7 @@ style={{ background: "none", border: "none", color: "var(--lumo-primary)", fontS
 {showArchived ? "Active" : "Archived"}
 </button>
 </div>
-​{filteredConversations.map((c) => (
+{filteredConversations.map((c) => (
 <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
 <button
 type="button"
@@ -2431,7 +2433,7 @@ cursor: "pointer",
 </button>
 </div>
 ))}
-​{savedPrompts.length > 0 && (
+{savedPrompts.length > 0 && (
 <div style={{ marginTop: 8 }}>
 <span style={{ fontSize: 11.5, fontWeight: 700, color: "var(--lumo-text-muted)" }}>
 SAVED PROMPTS
@@ -2456,7 +2458,7 @@ style={menuActionStyle}
 </aside>
 </div>
 )}
-​{/* ==================== CLEAN CHAT FEED ==================== */}
+{/* ==================== CLEAN CHAT FEED ==================== */}
 <main
 onScroll={(e) => {
 const el = e.currentTarget;
@@ -2492,7 +2494,7 @@ Ask anything, compare options, attach files, or tap the voice wave to talk.
 </p>
 </div>
 )}
-​{activeBranch.map((msg, idx) => {
+{activeBranch.map((msg, idx) => {
 const isUser = msg.role === "user";
 const isEditing = editingMsgId === msg.id;
 const isLastAssistant = !isUser && idx === activeBranch.length - 1;
@@ -2507,7 +2509,7 @@ isLastAssistant && !isStreaming
 ? buildSmartFollowUps(msg.content, prevUserMsg)
 : [];
 const chosenPollId = selectedPollChoice[msg.id];
-​return (
+return (
 <article
 key={msg.id}
 className={isUser ? "lumo-anim-msg-user" : "lumo-anim-msg-ai"}
@@ -2562,7 +2564,7 @@ onSelectBranch={selectBranchNode}
 />
 </div>
 )}
-​{msg.attachments && msg.attachments.length > 0 && (
+{msg.attachments && msg.attachments.length > 0 && (
 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
 {msg.attachments.map((att) =>
 att.type === "image" && att.dataUrl ? (
@@ -2573,7 +2575,7 @@ att.type === "image" && att.dataUrl ? (
 )}
 </div>
 )}
-​{isEditing ? (
+{isEditing ? (
 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
 <textarea
 rows={3}
@@ -2602,12 +2604,50 @@ Cancel
 </div>
 ) : (
 <div>
-{renderFormattedMessage(msg.content, showToast, false, () =>
+{!isUser && msg.reasoning_content && (
+                    <details
+                      style={{
+                        marginBottom: 10,
+                        padding: "8px 12px",
+                        borderRadius: 12,
+                        background: "var(--lumo-bg-surface)",
+                        border: "1px solid var(--lumo-border-subtle)",
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <summary
+                        style={{
+                          cursor: "pointer",
+                          fontWeight: 700,
+                          color: "var(--lumo-text-muted)",
+                          userSelect: "none",
+                        }}
+                      >
+                        Model Thinking ({Math.max(1, Math.ceil(msg.reasoning_content.length / 4))} tok)
+                        {msg.continuation_count ? ` • ${msg.continuation_count + 1} parts` : ""}
+                      </summary>
+                      <pre
+                        style={{
+                          margin: "8px 0 0",
+                          whiteSpace: "pre-wrap",
+                          fontFamily: "inherit",
+                          fontSize: 12.5,
+                          lineHeight: 1.55,
+                          color: "var(--lumo-text-muted)",
+                          maxHeight: 260,
+                          overflowY: "auto",
+                        }}
+                      >
+                        {msg.reasoning_content}
+                      </pre>
+                    </details>
+                  )}
+                  {renderFormattedMessage(msg.content, showToast, false, () =>
 openStudioTool("canvas")
 )}
 </div>
 )}
-​{/* INTERACTIVE IN-CHAT POLL / OPTION PICKER */}
+{/* INTERACTIVE IN-CHAT POLL / OPTION PICKER */}
 {!isUser && poll && (
 <div
 className="lumo-anim-msg-ai"
@@ -2719,7 +2759,7 @@ Proceed with Selected Option →
 )}
 </div>
 )}
-​{/* INLINE FACT CHECK BADGE */}
+{/* INLINE FACT CHECK BADGE */}
 {!isUser && inlineFact && (
 <div
 className="lumo-anim-msg-ai"
@@ -2760,7 +2800,7 @@ Inspect →
 </button>
 </div>
 )}
-​{isUser && !isEditing && (
+{isUser && !isEditing && (
 <div style={{ display: "flex", gap: 10, marginTop: 6 }}>
 <button
 type="button"
@@ -2784,7 +2824,7 @@ style={{ background: "none", border: "none", color: "var(--lumo-text-muted)", fo
 </button>
 </div>
 )}
-​{/* CLEAN GEMINI-STYLE ICON-ONLY ACTION BAR (👍 👎 Share Copy ⋮  +  🔊 right) */}
+{/* CLEAN GEMINI-STYLE ICON-ONLY ACTION BAR (👍 👎 Share Copy ⋮  +  🔊 right) */}
 {!isUser && (
 <div
 style={{
@@ -2817,7 +2857,7 @@ submittedFeedbackIds[msg.id] === "helpful"
 <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z" />
 </svg>
 </button>
-​<button
+<button
 type="button"
 aria-label="Not helpful"
 title="Not helpful"
@@ -2838,7 +2878,7 @@ submittedFeedbackIds[msg.id] === "not_helpful"
 <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22h0a3.13 3.13 0 0 1-3-3.88Z" />
 </svg>
 </button>
-​<button
+<button
 type="button"
 aria-label="Share response"
 title="Share"
@@ -2853,7 +2893,7 @@ style={iconActionBtn}
 <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
 </svg>
 </button>
-​<button
+<button
 type="button"
 aria-label="Copy response"
 title="Copy"
@@ -2868,7 +2908,7 @@ style={iconActionBtn}
 <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
 </svg>
 </button>
-​<button
+<button
 type="button"
 aria-label="More response actions"
 title="More"
@@ -2884,7 +2924,7 @@ style={iconActionBtn}
 </svg>
 </button>
 </div>
-​{/* Right: Listen Aloud Speaker Icon */}
+{/* Right: Listen Aloud Speaker Icon */}
 <button
 type="button"
 aria-label={speakingMsgId === msg.id ? "Stop listening" : "Listen aloud"}
@@ -2912,7 +2952,7 @@ speakingMsgId === msg.id
 </svg>
 )}
 </button>
-​{openMoreMenuId === msg.id && (
+{openMoreMenuId === msg.id && (
 <div
 className="lumo-modal-card"
 style={{
@@ -3026,7 +3066,7 @@ setOpenMoreMenuId(null);
 )}
 </div>
 )}
-​{/* CONTEXTUAL NEXT-STEP / PROCEED CHIPS (Only on Latest Reply) */}
+{/* CONTEXTUAL NEXT-STEP / PROCEED CHIPS (Only on Latest Reply) */}
 {followUps.length > 0 && (
 <div
 style={{
@@ -3072,14 +3112,52 @@ void sendWithPipeline(act.prompt);
 </article>
 );
 })}
-​{isStreaming &&
-(streamingContent ? (
+{isStreaming &&
+((streamingContent || streamingReasoning) ? (
 <article className="lumo-anim-msg-ai" style={{ padding: "8px 2px" }}>
 <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--lumo-primary)", marginBottom: 4 }}>
 ✦ {curModel.displayName}
 </div>
 <div>
-{renderFormattedMessage(streamingContent, showToast, true, () =>
+{streamingReasoning && (
+                  <details
+                    open={!streamingContent}
+                    style={{
+                      marginBottom: 10,
+                      padding: "8px 12px",
+                      borderRadius: 12,
+                      background: "var(--lumo-bg-surface)",
+                      border: "1px solid var(--lumo-border-subtle)",
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <summary
+                      style={{
+                        cursor: "pointer",
+                        fontWeight: 700,
+                        color: "var(--lumo-primary)",
+                        userSelect: "none",
+                      }}
+                    >
+                      Thinking live…{continuationPart ? ` • Argon Part ${continuationPart}` : ""}
+                    </summary>
+                    <pre
+                      style={{
+                        margin: "8px 0 0",
+                        whiteSpace: "pre-wrap",
+                        fontFamily: "inherit",
+                        fontSize: 12.5,
+                        lineHeight: 1.55,
+                        color: "var(--lumo-text-muted)",
+                        maxHeight: 220,
+                        overflowY: "auto",
+                      }}
+                    >
+                      {streamingReasoning}
+                    </pre>
+                  </details>
+                )}
+                {renderFormattedMessage(streamingContent, showToast, true, () =>
 openStudioTool("canvas")
 )}
 <span className="lumo-stream-caret" />
@@ -3095,7 +3173,7 @@ autoRouteEnabled={autoRouteEnabled}
 activeStageIndex={pipelinePhaseIdx}
 />
 ))}
-​{error && (
+{error && (
 <div
 data-testid="workspace-honest-rejection"
 className="lumo-anim-msg-ai"
@@ -3122,7 +3200,7 @@ Retry
 <div ref={endRef} />
 </div>
 </main>
-​{/* SCROLL TO BOTTOM BUTTON */}
+{/* SCROLL TO BOTTOM BUTTON */}
 {showScrollBottom && (
 <button
 type="button"
@@ -3147,14 +3225,14 @@ fontWeight: 700,
 ↓
 </button>
 )}
-​{/* ==================== BOTTOM GEMINI-STYLE FLOATING COMPOSER ==================== /}
+{/* ==================== BOTTOM GEMINI-STYLE FLOATING COMPOSER ==================== /}
 <footer style={{ padding: "6px 12px 14px", background: "var(--lumo-bg-canvas)" }}>
 <input ref={imgInputRef} type="file" accept="image/" multiple style={{ display: "none" }} onChange={(e) => handleFilesPicked(e.target.files, "image")} />
 <input ref={camInputRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e) => handleFilesPicked(e.target.files, "image")} />
 <input ref={fileInputRef} type="file" accept=".txt,.md,.json,.csv,.py,.js,.ts,.tsx,.html,.css,.sql,.pdf" multiple style={{ display: "none" }} onChange={(e) => handleFilesPicked(e.target.files, "file")} />
-​<div style={{ maxWidth: 780, margin: "0 auto", display: "flex", flexDirection: "column", gap: 8 }}>
+<div style={{ maxWidth: 780, margin: "0 auto", display: "flex", flexDirection: "column", gap: 8 }}>
 {voiceError && <div style={{ fontSize: 12, color: "var(--lumo-danger)" }}>⚠️ {voiceError}</div>}
-​{/* /Slash Workflow Autocomplete Palette (Feature #10) */}
+{/* /Slash Workflow Autocomplete Palette (Feature #10) */}
 {filteredSlashCommands.length > 0 && (
 <div
 className="lumo-modal-card"
@@ -3199,7 +3277,7 @@ alignItems: "center",
 ))}
 </div>
 )}
-​{/* Voice Typing Stage 2: Live Waveform */}
+{/* Voice Typing Stage 2: Live Waveform */}
 {voiceStage === "recording" && (
 <div
 className="lumo-anim-msg-ai"
@@ -3231,7 +3309,7 @@ gap: 8,
 {transcriptPreview && <div style={{ fontSize: 13 }}>“{transcriptPreview}”</div>}
 </div>
 )}
-​{/* Voice Typing Stage 3: Editable Preview */}
+{/* Voice Typing Stage 3: Editable Preview */}
 {voiceStage === "preview" && (
 <div
 className="lumo-anim-msg-ai"
@@ -3268,7 +3346,7 @@ Send to LUMO
 </div>
 </div>
 )}
-​{/* + Attachment & Quick-Tool Popover */}
+{/* + Attachment & Quick-Tool Popover */}
 {plusOpen && (
 <div
 className="lumo-modal-card"
@@ -3311,7 +3389,7 @@ className="lumo-btn-orange"
 </button>
 </div>
 )}
-​{/* ROUNDED GEMINI-STYLE MULTI-ROW COMPOSER CARD /}
+{/* ROUNDED GEMINI-STYLE MULTI-ROW COMPOSER CARD /}
 <form
 onSubmit={(e) => {
 e.preventDefault();
@@ -3382,7 +3460,7 @@ justifyContent: "center",
 </button>
 </div>
 ))}
-​{pinnedToolMeta && (
+{pinnedToolMeta && (
 <div
 style={{
 display: "inline-flex",
@@ -3418,7 +3496,7 @@ cursor: "pointer",
 </button>
 </div>
 )}
-​{autoDetected && (!pinnedToolMeta || pinnedToolMeta.id !== autoDetected.toolId) && (
+{autoDetected && (!pinnedToolMeta || pinnedToolMeta.id !== autoDetected.toolId) && (
 <button
 type="button"
 onClick={() => openStudioTool(autoDetected.toolId)}
@@ -3443,7 +3521,7 @@ cursor: "pointer",
 )}
 </div>
 )}
-​{/* Textarea */}
+{/* Textarea */}
 <textarea
 id="lumo-workspace-prompt"
 rows={1}
@@ -3471,7 +3549,7 @@ boxShadow: "none",
 maxHeight: 130,
 }}
 />
-​{/* Bottom Controls Row: + Left  |  Mic + Up-Arrow Send / Live Voice Wave Right */}
+{/* Bottom Controls Row: + Left  |  Mic + Up-Arrow Send / Live Voice Wave Right */}
 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
 <button
 type="button"
@@ -3488,7 +3566,7 @@ transition: "transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)",
 <line x1="5" y1="12" x2="19" y2="12" />
 </svg>
 </button>
-​<div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+<div style={{ display: "flex", alignItems: "center", gap: 6 }}>
 {/* Voice Typing Mic Button */}
 <button
 type="button"
@@ -3508,7 +3586,7 @@ color: voiceStage === "recording" ? "var(--lumo-danger)" : "var(--lumo-text-seco
 <line x1="12" x2="12" y1="19" y2="22" />
 </svg>
 </button>
-​{/* Rightmost Circular Action: Stop / Up-Arrow Send / Live Voice Talk Wave */}
+{/* Rightmost Circular Action: Stop / Up-Arrow Send / Live Voice Talk Wave */}
 {isStreaming ? (
 <button
 type="button"
@@ -3593,7 +3671,7 @@ flexShrink: 0,
 </form>
 </div>
 </footer>
-​{/* ==================== FULLSCREEN LIVE VOICE TALK OVERLAY ==================== */}
+{/* ==================== FULLSCREEN LIVE VOICE TALK OVERLAY ==================== */}
 {voiceTalkOpen && (
 <div
 role="dialog"
@@ -3644,7 +3722,7 @@ cursor: "pointer",
 </button>
 </div>
 </div>
-​<div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 22, textAlign: "center", maxWidth: 360 }}>
+<div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 22, textAlign: "center", maxWidth: 360 }}>
 <div style={{ position: "relative", width: 170, height: 170, display: "flex", alignItems: "center", justifyContent: "center" }}>
 {(voiceOrbState === "listening" || voiceOrbState === "speaking") && (
 <>
@@ -3709,7 +3787,7 @@ voiceOrbState === "listening" || voiceOrbState === "speaking"
 : "●"}
 </button>
 </div>
-​{voiceOrbState === "listening" && (
+{voiceOrbState === "listening" && (
 <div style={{ display: "flex", alignItems: "center", gap: 4, height: 28 }}>
 {waveformBars.slice(0, 14).map((h, i) => (
 <div
@@ -3725,14 +3803,14 @@ transition: "height 0.08s linear",
 ))}
 </div>
 )}
-​<div style={{ fontSize: 14, fontWeight: 700, color: "var(--lumo-primary)", textTransform: "uppercase" }}>
+<div style={{ fontSize: 14, fontWeight: 700, color: "var(--lumo-primary)", textTransform: "uppercase" }}>
 {voiceOrbState}
 </div>
-​<p style={{ margin: 0, fontSize: 16, lineHeight: 1.55, color: "var(--lumo-text-primary)" }}>
+<p style={{ margin: 0, fontSize: 16, lineHeight: 1.55, color: "var(--lumo-text-primary)" }}>
 {voiceTalkCaption}
 </p>
 </div>
-​<div style={{ display: "flex", gap: 14 }}>
+<div style={{ display: "flex", gap: 14 }}>
 <button
 type="button"
 onClick={() => void startLiveVoiceTurn()}
@@ -3760,7 +3838,7 @@ End Talk
 </div>
 </div>
 )}
-​{/* RESPONSE DETAILS MODAL */}
+{/* RESPONSE DETAILS MODAL */}
 {detailsModalMsg && (
 <div
 role="dialog"
@@ -3816,7 +3894,7 @@ Close
 </div>
 );
 };
-​const topIconBtn: React.CSSProperties = {
+const topIconBtn: React.CSSProperties = {
 width: 36,
 height: 36,
 borderRadius: "50%",
@@ -3828,7 +3906,7 @@ alignItems: "center",
 justifyContent: "center",
 cursor: "pointer",
 };
-​const iconActionBtn: React.CSSProperties = {
+const iconActionBtn: React.CSSProperties = {
 width: 34,
 height: 34,
 borderRadius: "50%",
@@ -3840,7 +3918,7 @@ alignItems: "center",
 justifyContent: "center",
 cursor: "pointer",
 };
-​const codeHdrBtnStyle: React.CSSProperties = {
+const codeHdrBtnStyle: React.CSSProperties = {
 background: "rgba(255,255,255,0.08)",
 color: "#e2e8f0",
 border: "1px solid rgba(255,255,255,0.14)",
@@ -3849,7 +3927,7 @@ padding: "3px 9px",
 fontSize: 12,
 cursor: "pointer",
 };
-​const composerIconBtn: React.CSSProperties = {
+const composerIconBtn: React.CSSProperties = {
 width: 38,
 height: 38,
 borderRadius: "50%",
@@ -3863,7 +3941,7 @@ justifyContent: "center",
 cursor: "pointer",
 flexShrink: 0,
 };
-​const menuActionStyle: React.CSSProperties = {
+const menuActionStyle: React.CSSProperties = {
 textAlign: "left",
 background: "transparent",
 border: "none",

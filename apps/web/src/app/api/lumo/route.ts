@@ -24,6 +24,12 @@ function makeRequestId(): string {
   return "lumo-req-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
 }
 
+function normalizeModelSlug(raw: unknown): string {
+  const s = String(raw ?? "lumo-pro").trim().toLowerCase();
+  if (s === "lumo-max" || s === "argon-ultra") return "lumo-argon-ultra";
+  return s || "lumo-pro";
+}
+
 function resolveCoreBackendUrl(): string | null {
   const raw = (
     process.env.INTERNAL_API_URL ||
@@ -90,15 +96,12 @@ function getClientIp(req: NextRequest): string {
   return req.headers.get("x-real-ip") || "unknown";
 }
 
-/**
- * Safely collects an SSE stream into full text using a carry-over line buffer
- * so JSON payloads split across network chunks are never dropped or corrupted.
- */
 async function collectSseStreamText(body: ReadableStream<Uint8Array>): Promise<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let carry = "";
   let collected = "";
+  let currentEvent = "message";
 
   try {
     while (true) {
@@ -110,7 +113,18 @@ async function collectSseStreamText(body: ReadableStream<Uint8Array>): Promise<s
       carry = lines.pop() ?? "";
 
       for (const line of lines) {
+        if (!line.trim()) {
+          currentEvent = "message";
+          continue;
+        }
+        if (line.startsWith("event:")) {
+          currentEvent = line.slice(6).trim();
+          continue;
+        }
         if (!line.startsWith("data:")) continue;
+        if (currentEvent === "reasoning" || currentEvent === "continuation" || currentEvent === "done") {
+          continue;
+        }
         const payload = line.slice(5).trim();
         if (!payload || payload === "[DONE]") continue;
         try {
@@ -124,7 +138,7 @@ async function collectSseStreamText(body: ReadableStream<Uint8Array>): Promise<s
             collected += delta;
           }
         } catch {
-          // Ignore non-JSON heartbeat frames
+          // Ignore heartbeat frames
         }
       }
     }
@@ -135,10 +149,6 @@ async function collectSseStreamText(body: ReadableStream<Uint8Array>): Promise<s
   return collected;
 }
 
-/**
- * GET /api/lumo
- * Returns official LUMO model catalog and honest self-hosted backend/LLM/image status.
- */
 export async function GET() {
   const coreBackendUrl = resolveCoreBackendUrl();
   let inferenceUrl: string | null = null;
@@ -156,17 +166,20 @@ export async function GET() {
 
   return NextResponse.json(
     {
-      engine: "LUMO AI Gateway v3.0",
+      engine: "LUMO AI Gateway v3.1 (NVIDIA Nemotron 3 Ultra 550B Backend)",
       status: securityError
         ? "SECURITY_BLOCKED"
         : ready
-        ? "SELF_HOSTED_READY"
+        ? "BACKEND_READY"
         : "MODEL_NOT_CONFIGURED",
       core_backend_configured: Boolean(coreBackendUrl),
       self_hosted_configured: Boolean(inferenceUrl),
       self_hosted_image_configured: Boolean(imageUrl),
       capabilities: {
         streaming_sse: true,
+        thinking_reasoning_stream: true,
+        argon_controlled_continuation: true,
+        request_cancellation: Boolean(coreBackendUrl),
         multimodal_attachments: true,
         web_research: Boolean(coreBackendUrl),
         image_generation: Boolean(imageUrl),
@@ -177,7 +190,7 @@ export async function GET() {
         securityError ||
         (ready
           ? undefined
-          : "Set INTERNAL_API_URL (FastAPI Core) or LUMO_INFERENCE_BASE_URL (vLLM / llama.cpp / Ollama)."),
+          : "Set INTERNAL_API_URL (FastAPI Core with NVIDIA_API_KEY) or LUMO_INFERENCE_BASE_URL."),
       models: Object.values(ALLOWED_MODELS).map((m) => ({
         id: m.id,
         displayName: m.name,
@@ -185,6 +198,7 @@ export async function GET() {
         description: m.description,
         contextWindow: m.contextWindow,
         maxOutputTokens: m.maxTokens,
+        targetLines: m.targetLines,
         allowedThinkingModes: m.modes,
         available: ready,
       })),
@@ -193,18 +207,39 @@ export async function GET() {
   );
 }
 
-/**
- * POST /api/lumo
- * Production AI Gateway:
- * 1. Rate limiting, payload validation, and request telemetry.
- * 2. Direct self-hosted Image Generation route when image intent is detected.
- * 3. Core FastAPI Backend proxy (forwards cookies, Bearer auth, and CSRF token).
- * 4. Direct self-hosted LLM streaming (vLLM / llama.cpp / local Ollama).
- * 5. Honest HTTP 503 MODEL_NOT_CONFIGURED when no inference runtime is connected.
- */
+export async function DELETE(req: NextRequest) {
+  const reqId = (req.nextUrl.searchParams.get("request_id") || "").trim();
+  if (!reqId || reqId.length > 128) {
+    return NextResponse.json({ detail: "Invalid request_id." }, { status: 400 });
+  }
+  const coreBackend = resolveCoreBackendUrl();
+  if (!coreBackend) {
+    return NextResponse.json({ request_id: reqId, cancelled: false }, { status: 200 });
+  }
+
+  const forwardHeaders: Record<string, string> = { "Content-Type": "application/json" };
+  const cookie = req.headers.get("cookie");
+  if (cookie) forwardHeaders["cookie"] = cookie;
+  const auth = req.headers.get("authorization");
+  if (auth) forwardHeaders["authorization"] = auth;
+  const csrf = req.headers.get("x-csrf-token");
+  if (csrf) forwardHeaders["x-csrf-token"] = csrf;
+
+  try {
+    const upstream = await fetch(
+      coreBackend + "/api/v1/ai/cancel/" + encodeURIComponent(reqId),
+      { method: "POST", headers: forwardHeaders }
+    );
+    const data = await upstream.json().catch(() => ({ request_id: reqId, cancelled: upstream.ok }));
+    return NextResponse.json(data, { status: upstream.status });
+  } catch {
+    return NextResponse.json({ request_id: reqId, cancelled: false }, { status: 200 });
+  }
+}
+
 export async function POST(req: NextRequest) {
   const startTime = Date.now();
-  const requestId = makeRequestId();
+  const requestId = (req.headers.get("x-correlation-id") || "").trim() || makeRequestId();
   const clientIp = getClientIp(req);
 
   const rate = checkRateLimit(clientIp);
@@ -228,8 +263,8 @@ export async function POST(req: NextRequest) {
 
   const b = await req.json().catch(() => ({}));
   const prompt = String(b?.prompt ?? "").trim().slice(0, MAX_PROMPT_CHARS);
-  const slug = String(b?.model_slug ?? "lumo-pro").trim();
-  const think = String(b?.thinking_level ?? "balanced").toLowerCase();
+  const slug = normalizeModelSlug(b?.model_slug);
+  const think = String(b?.thinking_level ?? "standard").toLowerCase();
   const rawLength = String(b?.response_length ?? "balanced").toLowerCase();
   const responseLength: ResponseLengthMode =
     rawLength === "short" || rawLength === "detailed" ? rawLength : "balanced";
@@ -292,7 +327,6 @@ export async function POST(req: NextRequest) {
     "X-RateLimit-Remaining": String(rate.remaining),
   };
 
-  // 1. Direct Self-Hosted Image Generation Route
   if (detectedIntent === "image_generation") {
     const imgUrl = resolveSelfHostedImageUrl();
     if (!imgUrl) {
@@ -327,7 +361,6 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 2. Primary Path: Core FastAPI Backend Proxy (preserves auth cookies, Bearer JWT, and CSRF)
   const coreBackend = resolveCoreBackendUrl();
   if (coreBackend) {
     const targetPath = wantsStream ? "/api/v1/ai/stream" : "/api/v1/ai/generate";
@@ -353,6 +386,7 @@ export async function POST(req: NextRequest) {
           prompt: effectivePrompt,
           model_slug: slug,
           thinking_level: backendThink,
+          enable_thinking: true,
           stream: wantsStream,
           ...(cleanHistory ? { chat_history: cleanHistory } : {}),
           ...(projectInstructions ? { system_prompt: projectInstructions } : {}),
@@ -360,11 +394,14 @@ export async function POST(req: NextRequest) {
         signal: req.signal,
       });
 
+      const upstreamReqId = upstream.headers.get("x-lumo-request-id") || requestId;
+
       if (wantsStream && upstream.ok && upstream.body) {
         return new Response(upstream.body, {
           status: 200,
           headers: {
             ...baseHeaders,
+            "X-Lumo-Request-Id": upstreamReqId,
             "Content-Type": "text/event-stream; charset=utf-8",
             "Cache-Control": "no-cache, no-transform",
             Connection: "keep-alive",
@@ -379,6 +416,7 @@ export async function POST(req: NextRequest) {
         status: upstream.status,
         headers: {
           ...baseHeaders,
+          "X-Lumo-Request-Id": upstreamReqId,
           "X-Lumo-Inference": "core-backend",
           "X-Lumo-Latency-Ms": String(latencyMs),
         },
@@ -387,7 +425,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           status: "AI_SERVICE_UNAVAILABLE",
-          detail: "AI_SERVICE_UNAVAILABLE — Core backend unreachable: " + ((err as Error)?.message || "network error"),
+          detail:
+            "AI_SERVICE_UNAVAILABLE — Core backend unreachable: " +
+            ((err as Error)?.message || "network error"),
           request_id: requestId,
         },
         { status: 503, headers: baseHeaders }
@@ -395,7 +435,6 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // 3. Secondary Path: Direct Self-Hosted LLM Server (vLLM / llama.cpp / local Ollama)
   try {
     const upstream = await openSelfHostedStream({
       prompt: effectivePrompt,
@@ -467,12 +506,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 4. Honest Unconfigured State (P1-1: Never return fake canned AI responses)
   return NextResponse.json(
     {
       status: "MODEL_NOT_CONFIGURED",
       detail:
-        "MODEL_NOT_CONFIGURED — No self-hosted AI runtime is connected. Set INTERNAL_API_URL (FastAPI backend) or LUMO_INFERENCE_BASE_URL (vLLM / llama.cpp / Ollama) in your environment variables.",
+        "MODEL_NOT_CONFIGURED — Set INTERNAL_API_URL (FastAPI backend with NVIDIA_API_KEY) or LUMO_INFERENCE_BASE_URL.",
       request_id: requestId,
     },
     { status: 503, headers: baseHeaders }

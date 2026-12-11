@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 from dataclasses import dataclass, field
 import importlib.util
@@ -13,7 +14,9 @@ import time
 from typing import Any, AsyncGenerator, Dict, List, Literal, Optional, Tuple
 import uuid
 
-from app.ai.client import InferenceConfigurationError, ai_client
+import httpx
+
+from app.ai.client import InferenceConfigurationError, ai_client, redact_secrets
 from app.ai.cognitive_pipeline import ThinkTagStreamFilter
 from app.ai.registry import model_registry
 from app.core.contracts import LumoErrorCode
@@ -22,6 +25,8 @@ logger = logging.getLogger("lumo.ai.vision_debugger")
 
 VisionDebugMode = Literal["error_fix", "ui_to_code", "ui_audit", "diagram_to_arch"]
 VALID_VISION_MODES = {"error_fix", "ui_to_code", "ui_audit", "diagram_to_arch"}
+DEFAULT_NVIDIA_VISION_MODEL_ID = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+STREAM_TIMEOUT = httpx.Timeout(connect=15.0, read=None, write=30.0, pool=15.0)
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB decoded limit
 _DATA_URL_RE = re.compile(
@@ -90,7 +95,7 @@ class ImageTelemetry:
 def _parse_png_dimensions(raw: bytes) -> Tuple[int, int]:
     if len(raw) < 24 or raw[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("Invalid PNG header.")
-    width, height = struct.unpack(">II", raw[16:24])
+    width, height = struct.unpack(">II", raw)
     return int(width), int(height)
 
 
@@ -121,19 +126,19 @@ def _parse_jpeg_dimensions(raw: bytes) -> Tuple[int, int]:
 
 
 def _parse_webp_dimensions(raw: bytes) -> Tuple[int, int]:
-    if len(raw) < 30 or raw[:4] != b"RIFF" or raw[8:12] != b"WEBP":
+    if len(raw) < 30 or raw[:4] != b"RIFF" or raw != b"WEBP":
         raise ValueError("Invalid WEBP header.")
-    chunk_type = raw[12:16]
+    chunk_type = raw
     if chunk_type == b"VP8X" and len(raw) >= 30:
-        w = 1 + int.from_bytes(raw[24:27], "little")
-        h = 1 + int.from_bytes(raw[27:30], "little")
+        w = 1 + int.from_bytes(raw, "little")
+        h = 1 + int.from_bytes(raw, "little")
         return w, h
     if chunk_type == b"VP8 " and len(raw) >= 30:
-        w = struct.unpack("<H", raw[26:28])[0] & 0x3FFF
-        h = struct.unpack("<H", raw[28:30])[0] & 0x3FFF
+        w = struct.unpack("<H", raw)[0] & 0x3FFF
+        h = struct.unpack("<H", raw)[0] & 0x3FFF
         return int(w), int(h)
     if chunk_type == b"VP8L" and len(raw) >= 25:
-        bits = struct.unpack("<I", raw[21:25])[0]
+        bits = struct.unpack("<I", raw)[0]
         w = (bits & 0x3FFF) + 1
         h = ((bits >> 14) & 0x3FFF) + 1
         return int(w), int(h)
@@ -211,20 +216,26 @@ def _try_optional_local_ocr(data_url: str) -> str:
 class VisionScreenshotDebugger:
     """
     Multimodal Vision & Screenshot Debugger for LUMO AI.
-    Inspects uploaded screenshots, runs optional OCR + error signature detection,
-    and streams multimodal diagnoses and copy-paste fixes via Qwen2.5-VL / LLaVA / MiniCPM-V.
+    Uses unified NVIDIA_VISION_MODEL_ID (nvidia/nemotron-3.5-super-vl-120b-a12b)
+    or a dedicated self-hosted VLM endpoint with transient 429/502/503/504 retries.
     """
 
     def __init__(self) -> None:
-        self.vision_base_url = (
-            os.getenv("LUMO_VISION_BASE_URL") or ""
-        ).strip().rstrip("/")
-        self.vision_model_override = (
-            os.getenv("LUMO_VISION_MODEL") or ""
-        ).strip()
+        self.vision_base_url = (os.getenv("LUMO_VISION_BASE_URL") or "").strip().rstrip("/")
+        self.vision_model_override = (os.getenv("LUMO_VISION_MODEL") or "").strip()
 
     def _is_vision_backend_ready(self) -> bool:
         return bool(self.vision_base_url) or ai_client.is_configured()
+
+    def _resolve_vision_model_name(self, model_slug: str = "lumo-pro-ultra") -> str:
+        if self.vision_model_override:
+            return self.vision_model_override
+        if ai_client._nvidia_enabled():
+            return (
+                os.getenv("NVIDIA_VISION_MODEL_ID", DEFAULT_NVIDIA_VISION_MODEL_ID).strip()
+                or DEFAULT_NVIDIA_VISION_MODEL_ID
+            )
+        return model_registry.get_model(model_slug).resolve_upstream_model()
 
     def _resolve_vision_endpoint(self) -> str:
         if self.vision_base_url:
@@ -246,13 +257,13 @@ class VisionScreenshotDebugger:
             "ready": ready,
             "vision_backend_configured": ready,
             "dedicated_vision_url": bool(self.vision_base_url),
-            "vision_model": self.vision_model_override or "auto (active self-hosted VLM)",
+            "vision_model": self._resolve_vision_model_name() if ready else "unconfigured",
             "local_ocr_installed": ocr_ready,
             "supported_modes": list(VALID_VISION_MODES),
             "detail": (
                 None
                 if ready
-                else "Configure LUMO_VISION_BASE_URL or LUMO_INFERENCE_BASE_URL with a Vision-Language model (e.g. Qwen2.5-VL) to analyze screenshots."
+                else "Set NVIDIA_API_KEY, LUMO_VISION_BASE_URL, or LUMO_INFERENCE_BASE_URL to enable Vision Debugging."
             ),
         }
 
@@ -268,14 +279,12 @@ class VisionScreenshotDebugger:
         req_id = request_id or f"vis-{uuid.uuid4().hex[:10]}"
         t0 = time.perf_counter()
 
-        # 1. Validate binary image header & dimensions
         try:
             telemetry = inspect_image_data_url(image_data_url)
         except ValueError as exc:
             yield {"event": "error", "data": {"code": "INVALID_IMAGE", "error": str(exc)}}
             return
 
-        # 2. Optional local OCR + deterministic error signature scan
         ocr_text = _try_optional_local_ocr(image_data_url)
         telemetry.ocr_text = ocr_text
         combined_text_for_sig = f"{prompt}\n{ocr_text}\n{code_context or ''}"
@@ -286,7 +295,6 @@ class VisionScreenshotDebugger:
             "data": telemetry.to_dict(),
         }
 
-        # 3. Honest Vision LLM readiness check
         if not self._is_vision_backend_ready():
             yield {
                 "event": "error",
@@ -295,7 +303,7 @@ class VisionScreenshotDebugger:
                     "error": (
                         f"MODEL_NOT_CONFIGURED — Inspected {telemetry.mime_type} screenshot "
                         f"({telemetry.width}x{telemetry.height}, {telemetry.size_kb} KB), "
-                        "but no self-hosted Vision-Language server (LUMO_VISION_BASE_URL or LUMO_INFERENCE_BASE_URL) is connected."
+                        "but neither NVIDIA_API_KEY nor LUMO_VISION_BASE_URL is configured."
                     ),
                 },
             }
@@ -303,7 +311,7 @@ class VisionScreenshotDebugger:
 
         clean_mode: VisionDebugMode = mode if mode in VALID_VISION_MODES else "error_fix"
         model = model_registry.get_model(model_slug)
-        target_model_name = self.vision_model_override or (os.getenv("NVIDIA_VISION_MODEL_ID", "meta/llama-3.2-90b-vision-instruct") if ai_client._nvidia_enabled() else model.resolve_upstream_model())
+        target_model_name = self._resolve_vision_model_name(model_slug)
 
         mode_directive = {
             "error_fix": (
@@ -347,10 +355,14 @@ class VisionScreenshotDebugger:
                 f"Detected Error Signatures: {json.dumps(telemetry.detected_signatures)}"
             )
         if code_context and code_context.strip():
-            user_text_parts.append(f"Related Source Code Context:\n```\n{code_context.strip()[:8000]}\n```")
+            user_text_parts.append(
+                f"Related Source Code Context:\n```\n{code_context.strip()[:8000]}\n```"
+            )
 
         endpoint_url = self._resolve_vision_endpoint()
         http_client = ai_client._get_async_http()
+        headers = ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)
+        api_key_secret = ai_client._get_nvidia_api_key()
 
         payload = {
             "model": target_model_name,
@@ -374,44 +386,83 @@ class VisionScreenshotDebugger:
             "data": {"request_id": req_id, "model": target_model_name, "mode": clean_mode},
         }
 
-        think_filter = ThinkTagStreamFilter()
-        try:
-            async with http_client.stream("POST", endpoint_url, json=payload, timeout=180.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)) as resp:
-                if resp.status_code >= 400:
-                    raise InferenceConfigurationError(
-                        LumoErrorCode.AI_SERVICE_UNAVAILABLE,
-                        f"Vision inference server returned HTTP {resp.status_code}",
-                    )
-                async for line in resp.aiter_lines():
-                    if ai_client.is_cancelled(req_id):
-                        break
-                    if not line or not line.startswith("data:"):
-                        continue
-                    data_str = line[5:].strip()
-                    if data_str == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data_str)
-                        delta = (
-                            ((chunk.get("choices") or [{}])[0].get("delta") or {}).get("content")
-                            or ""
+        last_err = "Vision stream returned no output."
+        emitted_any = False
+
+        for attempt in range(3):
+            think_filter = ThinkTagStreamFilter()
+            try:
+                async with http_client.stream(
+                    "POST",
+                    endpoint_url,
+                    json=payload,
+                    timeout=STREAM_TIMEOUT,
+                    headers=headers,
+                ) as resp:
+                    if resp.status_code in (429, 502, 503, 504) and attempt < 2:
+                        body = (await resp.aread()).decode("utf-8", "ignore")[:240]
+                        last_err = redact_secrets(
+                            f"Vision HTTP {resp.status_code}: {body}", [api_key_secret]
                         )
-                        if delta:
-                            clean_delta = think_filter.feed(delta)
-                            if clean_delta:
-                                yield {
-                                    "event": "token",
-                                    "data": {"delta": clean_delta, "model": target_model_name},
-                                }
-                    except json.JSONDecodeError:
+                        await asyncio.sleep(1.2 * (attempt + 1))
                         continue
 
-            tail = think_filter.flush()
-            if tail:
-                yield {"event": "token", "data": {"delta": tail, "model": target_model_name}}
+                    if resp.status_code >= 400:
+                        body = (await resp.aread()).decode("utf-8", "ignore")[:240]
+                        raise InferenceConfigurationError(
+                            LumoErrorCode.AI_SERVICE_UNAVAILABLE,
+                            redact_secrets(
+                                f"Vision inference server returned HTTP {resp.status_code}: {body}",
+                                [api_key_secret],
+                            ),
+                        )
 
-        except Exception as exc:
-            yield {"event": "error", "data": {"code": "AI_SERVICE_UNAVAILABLE", "error": str(exc)}}
+                    async for line in resp.aiter_lines():
+                        if ai_client.is_cancelled(req_id):
+                            break
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data_str)
+                            delta = (
+                                ((chunk.get("choices") or [{}])[0].get("delta") or {}).get("content")
+                                or ""
+                            )
+                            if delta:
+                                clean_delta = think_filter.feed(str(delta))
+                                if clean_delta:
+                                    emitted_any = True
+                                    yield {
+                                        "event": "token",
+                                        "data": {"delta": clean_delta, "model": target_model_name},
+                                    }
+                        except json.JSONDecodeError:
+                            continue
+
+                tail = think_filter.flush()
+                if tail:
+                    emitted_any = True
+                    yield {"event": "token", "data": {"delta": tail, "model": target_model_name}}
+                break
+            except Exception as exc:
+                last_err = redact_secrets(str(exc), [api_key_secret])
+                if not emitted_any and attempt < 2:
+                    await asyncio.sleep(1.2 * (attempt + 1))
+                    continue
+                yield {
+                    "event": "error",
+                    "data": {"code": "AI_SERVICE_UNAVAILABLE", "error": last_err},
+                }
+                return
+
+        if not emitted_any:
+            yield {
+                "event": "error",
+                "data": {"code": "AI_SERVICE_UNAVAILABLE", "error": last_err},
+            }
             return
 
         yield {

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { consumeSseStream } from "../../lib/sse";
 import { Markdown } from "./Markdown";
 
 type VisionMode = "error_fix" | "ui_to_code" | "ui_audit" | "diagram_to_arch";
@@ -21,30 +22,45 @@ export interface VisionDebuggerPanelProps {
   onToast?: (msg: string) => void;
 }
 
-async function compressImageFileToDataUrl(file: File, maxDim = 1800): Promise<string> {
+/**
+ * Compresses large screenshots/camera photos to clean JPEG under ~900 KB
+ * so Vercel's 4.5 MB body limit is never exceeded and VLM latency stays fast.
+ */
+async function compressImageFileToDataUrl(file: File, maxDim = 1600): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("Failed to read image file."));
     reader.onload = () => {
       const rawUrl = String(reader.result || "");
+      if (file.size <= 350_000) {
+        resolve(rawUrl);
+        return;
+      }
       const img = new Image();
       img.onerror = () => resolve(rawUrl);
       img.onload = () => {
-        if (img.width <= maxDim && img.height <= maxDim) {
-          resolve(rawUrl);
-          return;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const scale = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(1, Math.round(width * scale));
+          height = Math.max(1, Math.round(height * scale));
         }
-        const scale = Math.min(maxDim / img.width, maxDim / img.height);
         const canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
+        canvas.width = width;
+        canvas.height = height;
         const ctx = canvas.getContext("2d");
         if (!ctx) {
           resolve(rawUrl);
           return;
         }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/png", 0.92));
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        let compressed = canvas.toDataURL("image/jpeg", 0.84);
+        if (compressed.length > 1_600_000) {
+          compressed = canvas.toDataURL("image/jpeg", 0.68);
+        }
+        resolve(compressed);
       };
       img.src = rawUrl;
     };
@@ -74,6 +90,12 @@ export const VisionDebuggerPanel: React.FC<VisionDebuggerPanelProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
   const loadImageFile = async (file: File) => {
     if (!file.type.startsWith("image/")) {
       setErrorMsg("Please select or paste a PNG, JPEG, or WEBP screenshot.");
@@ -83,7 +105,7 @@ export const VisionDebuggerPanel: React.FC<VisionDebuggerPanelProps> = ({
     setTelemetry(null);
     setReport("");
     setLatencyMs(null);
-    setFileName(file.name || "pasted-screenshot.png");
+    setFileName(file.name || "pasted-screenshot.jpg");
     const dataUrl = await compressImageFileToDataUrl(file);
     setImageDataUrl(dataUrl);
     if (onToast) onToast("Screenshot loaded into Vision Debugger!");
@@ -153,43 +175,30 @@ export const VisionDebuggerPanel: React.FC<VisionDebuggerPanelProps> = ({
         return;
       }
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let currentEvent = "message";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          if (line.startsWith("event:")) {
-            currentEvent = line.slice(6).trim();
-            continue;
-          }
-          if (!line.startsWith("data:")) continue;
-          const payloadStr = line.slice(5).trim();
-          if (!payloadStr || payloadStr === "[DONE]") continue;
-
+      await consumeSseStream(
+        res.body,
+        ({ event, data }) => {
+          const payloadStr = data.trim();
+          if (!payloadStr || payloadStr === "[DONE]") return;
           try {
             const payload = JSON.parse(payloadStr);
-            if (currentEvent === "image_inspected") {
+            if (event === "image_inspected") {
               setTelemetry(payload as InspectedMetadata);
-            } else if (currentEvent === "token" && typeof payload.delta === "string") {
+            } else if (event === "token" && typeof payload.delta === "string") {
               setReport((prev) => prev + payload.delta);
-            } else if (currentEvent === "error") {
+            } else if (event === "error") {
               setErrorMsg(payload.error || payload.code || "Vision analysis error.");
-            } else if (currentEvent === "done") {
+            } else if (event === "done") {
               setLatencyMs(
                 typeof payload.total_latency_ms === "number" ? payload.total_latency_ms : null
               );
             }
-          } catch {}
-        }
-      }
+          } catch {
+            // Ignore malformed SSE frames
+          }
+        },
+        controller.signal
+      );
     } catch (err) {
       if ((err as Error)?.name !== "AbortError") {
         setErrorMsg((err as Error)?.message || "Connection interrupted.");
@@ -205,7 +214,9 @@ export const VisionDebuggerPanel: React.FC<VisionDebuggerPanelProps> = ({
     try {
       await navigator.clipboard.writeText(report);
       if (onToast) onToast("Vision diagnosis & code fix copied!");
-    } catch {}
+    } catch {
+      // Ignore clipboard permission errors
+    }
   };
 
   return (
@@ -342,7 +353,8 @@ export const VisionDebuggerPanel: React.FC<VisionDebuggerPanelProps> = ({
           style={{ display: "none" }}
           onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) loadImageFile(f);
+            e.target.value = "";
+            if (f) void loadImageFile(f);
           }}
         />
 
@@ -353,7 +365,7 @@ export const VisionDebuggerPanel: React.FC<VisionDebuggerPanelProps> = ({
               Drop screenshot here, click to browse, or press Ctrl+V anywhere in this panel
             </div>
             <div style={{ fontSize: 11.5, color: "#94A3B8" }}>
-              Supports PNG, JPEG, WEBP · Auto-optimized for fast multimodal inference
+              Supports PNG, JPEG, WEBP · Auto-compressed for fast multimodal inference
             </div>
           </div>
         ) : (
@@ -370,7 +382,6 @@ export const VisionDebuggerPanel: React.FC<VisionDebuggerPanelProps> = ({
               }}
             />
 
-            {/* Animated Laser Scanner Bar while analyzing */}
             {isAnalyzing && (
               <div
                 style={{
@@ -453,7 +464,7 @@ export const VisionDebuggerPanel: React.FC<VisionDebuggerPanelProps> = ({
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && imageDataUrl && !isAnalyzing) runVisionDebug();
+            if (e.key === "Enter" && imageDataUrl && !isAnalyzing) void runVisionDebug();
           }}
           placeholder="Optional note (e.g. Fix this Vercel build error or convert to Tailwind component)..."
           style={{
@@ -486,7 +497,7 @@ export const VisionDebuggerPanel: React.FC<VisionDebuggerPanelProps> = ({
           <button
             type="button"
             disabled={!imageDataUrl}
-            onClick={runVisionDebug}
+            onClick={() => void runVisionDebug()}
             style={{
               background: imageDataUrl ? "linear-gradient(135deg, #F97316, #EA580C)" : "rgba(255,255,255,0.08)",
               color: imageDataUrl ? "#0B1120" : "#64748B",
@@ -574,7 +585,7 @@ export const VisionDebuggerPanel: React.FC<VisionDebuggerPanelProps> = ({
             </span>
             <button
               type="button"
-              onClick={copyFix}
+              onClick={() => void copyFix()}
               style={{
                 background: "rgba(249, 115, 22, 0.16)",
                 border: "1px solid rgba(249, 115, 22, 0.35)",
@@ -591,8 +602,36 @@ export const VisionDebuggerPanel: React.FC<VisionDebuggerPanelProps> = ({
           {React.createElement(Markdown, { content: report, isStreaming: isAnalyzing, onToast })}
         </div>
       )}
-    
-      {report && (<button type="button" onClick={() => window.dispatchEvent(new CustomEvent("lumo:chat-result", { detail: { userText: "Vision Debugger Analysis", assistantText: `### Vision Debugger Analysis\n\n${report}`, toast: "Vision Debugger Analysis sent to chat" } }))} style={{ marginTop: 10, padding: "8px 14px", borderRadius: 10, border: "1px solid var(--lumo-primary)", background: "var(--lumo-primary)", color: "#fff", fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>Send to Main Chat →</button>)}
+
+      {report && (
+        <button
+          type="button"
+          onClick={() =>
+            window.dispatchEvent(
+              new CustomEvent("lumo:chat-result", {
+                detail: {
+                  userText: "Vision Debugger Analysis",
+                  assistantText: `### Vision Debugger Analysis\n\n${report}`,
+                  toast: "Vision Debugger Analysis sent to chat",
+                },
+              })
+            )
+          }
+          style={{
+            marginTop: 10,
+            padding: "8px 14px",
+            borderRadius: 10,
+            border: "1px solid var(--lumo-primary)",
+            background: "var(--lumo-primary)",
+            color: "#fff",
+            fontSize: 12.5,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          Send to Main Chat →
+        </button>
+      )}
     </div>
   );
 };

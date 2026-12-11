@@ -352,6 +352,16 @@ class UnifiedChatPipeline:
             base_messages: List[Dict[str, str]] = [
                 {"role": "system", "content": "\n\n".join(sys_parts)}
             ]
+            _lumo_policy = (
+                "\n\nLUMO RESPONSE POLICY: Always deliver complete, full-length responses directly. "
+                "NEVER refuse long-form requests (stories, novels, essays, full code) by citing token limits "
+                "or telling the user to ask chapter-by-chapter unless they explicitly request it. "
+                "Write the full content immediately; the LUMO platform automatically handles seamless multi-part continuation."
+            )
+            if chosen_thinking == "fast":
+                _lumo_policy += " FAST MODE: Reply immediately, clearly, and directly with zero preamble."
+            if base_messages and base_messages[0].get("role") == "system":
+                base_messages[0]["content"] = base_messages[0].get("content", "") + _lumo_policy
             base_messages.extend(safe_history)
             base_messages.append({"role": "user", "content": sanitized_prompt})
 
@@ -361,13 +371,14 @@ class UnifiedChatPipeline:
                 else float(getattr(model, "default_temperature", 1.0))
             )
             resolved_top_p = float(getattr(model, "default_top_p", 0.95))
-            enable_thinking = bool(getattr(model, "enable_thinking", True))
+            enable_thinking = False if chosen_thinking == "fast" else bool(getattr(model, "enable_thinking", True))
             token_budget = model.resolve_max_tokens(None)
-            supports_argon_cont = bool(
-                getattr(model, "unlimited_product_mode", False)
-                and getattr(model, "supports_chunk_continuation", False)
+            supports_argon_cont = bool(getattr(model, "supports_chunk_continuation", False))
+            _tier_cont_map = {"lumo-lite": 2, "lumo-pro": 4, "lumo-pro-ultra": 6, "lumo-argon-ultra": 12}
+            cont_ctrl = ArgonContinuationController(
+                context_window_tokens=model.context_window,
+                max_continuations=_tier_cont_map.get(getattr(model, "slug", ""), 6),
             )
-            cont_ctrl = ArgonContinuationController(context_window_tokens=model.context_window)
 
             collected: List[str] = []
             reasoning_collected: List[str] = []
@@ -390,7 +401,7 @@ class UnifiedChatPipeline:
                         temperature=resolved_temp,
                         top_p=resolved_top_p,
                         max_tokens=token_budget,
-                        enable_thinking=enable_thinking,
+                        enable_thinking=(enable_thinking if continuation_count == 0 else False),
                         request_id=req_id,
                     ):
                         etype = evt.get("type")

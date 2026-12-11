@@ -1608,7 +1608,9 @@ export const LumoChatWorkspace: React.FC<{
 
     // Stage 1: Feature #19 — Zero-Trust PII Firewall & Injection Guard
     setPipelinePhaseIdx(0);
-    if (firewallEnabled && promptToSend) {
+    // Backend /api/v1/chat-pipeline/stream runs Firewall & Memory natively in 1 round-trip.
+    const _useBackendUnifiedPipeline = true;
+    if (!_useBackendUnifiedPipeline && (firewallEnabled && promptToSend)) {
       try {
         const fwRes = await fetch("/api/lumo/firewall", {
           method: "POST",
@@ -1644,7 +1646,7 @@ export const LumoChatWorkspace: React.FC<{
     setPipelinePhaseIdx(1);
     const parallelTasks: Promise<void>[] = [];
 
-    if (memoryEnabled && promptToSend) {
+    if (!_useBackendUnifiedPipeline && memoryEnabled && promptToSend) {
       parallelTasks.push(
         (async () => {
           try {
@@ -1680,7 +1682,7 @@ export const LumoChatWorkspace: React.FC<{
       );
     }
 
-    if (autoRouteEnabled && promptToSend) {
+    if (!_useBackendUnifiedPipeline && autoRouteEnabled && promptToSend) {
       parallelTasks.push(
         (async () => {
           try {

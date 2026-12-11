@@ -274,7 +274,7 @@ export function useLumoChat({
       setStreamingContent("");
       setStreamingReasoning("");
       setContinuationPart(null);
-      setProcessingStage("Thinking with NVIDIA Nemotron 3 Ultra...");
+      setProcessingStage(thinkingLevel === "fast" ? "Generating fast reply..." : "Thinking with NVIDIA Nemotron 3 Ultra...");
       setError(null);
       setLastFailedRequest(null);
 
@@ -306,7 +306,7 @@ export function useLumoChat({
           const next = prev.map((c) =>
             c.id === activeConversationId ? { ...c, title: autoTitle } : c
           );
-          safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next);
+          setTimeout(() => safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next), 0);
           return next;
         });
         if (onTitleUpdated) onTitleUpdated(autoTitle);
@@ -693,7 +693,7 @@ export function useLumoChat({
       };
       setConversations((prev) => {
         const next = [entry, ...prev];
-        safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next);
+        setTimeout(() => safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next), 0);
         return next;
       });
       setActiveConversationId(newId);
@@ -722,7 +722,7 @@ export function useLumoChat({
   const togglePinConversation = useCallback((convId: string) => {
     setConversations((prev) => {
       const next = prev.map((c) => (c.id === convId ? { ...c, pinned: !c.pinned } : c));
-      safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next);
+      setTimeout(() => safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next), 0);
       return next;
     });
   }, []);
@@ -730,7 +730,7 @@ export function useLumoChat({
   const toggleArchiveConversation = useCallback((convId: string) => {
     setConversations((prev) => {
       const next = prev.map((c) => (c.id === convId ? { ...c, archived: !c.archived } : c));
-      safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next);
+      setTimeout(() => safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next), 0);
       return next;
     });
   }, []);
@@ -738,7 +738,7 @@ export function useLumoChat({
   const moveConversationToProject = useCallback((convId: string, projectId: string | null) => {
     setConversations((prev) => {
       const next = prev.map((c) => (c.id === convId ? { ...c, projectId } : c));
-      safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next);
+      setTimeout(() => safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next), 0);
       return next;
     });
   }, []);
@@ -792,7 +792,7 @@ export function useLumoChat({
         const next = prev.map((c) =>
           c.projectId === projectId ? { ...c, projectId: null } : c
         );
-        safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next);
+        setTimeout(() => safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next), 0);
         return next;
       });
       if (activeProjectId === projectId) setActiveProjectId(null);

@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 LengthUnit = Literal["lines", "words", "characters", "tokens"]
 FENCED_CODE_RE = re.compile(r"(```[\s\S]*?```)", re.MULTILINE)
 DEFAULT_CONTEXT_WINDOW_TOKENS = 131072
-HARD_MAX_CONTINUATIONS = 12
+HARD_MAX_CONTINUATIONS = 16
 
 
 def _shingles(text: str, k: int = 4) -> Set[str]:
@@ -129,7 +129,7 @@ class ArgonContinuationController:
         max_continuations: Optional[int] = None,
         anchor_tail_chars: int = 3200,
     ) -> None:
-        env_max = int(os.getenv("NVIDIA_ARGON_MAX_CONTINUATIONS", "6") or "6")
+        env_max = int(os.getenv("NVIDIA_ARGON_MAX_CONTINUATIONS", "12") or "12")
         raw_max = env_max if max_continuations is None else int(max_continuations)
         self.max_continuations = max(0, min(raw_max, HARD_MAX_CONTINUATIONS))
         self.context_window_tokens = max(8192, int(context_window_tokens))
@@ -183,8 +183,13 @@ class ArgonContinuationController:
         )
 
         continue_instruction = (
-            f"Continue seamlessly from the exact last character of your previous response (continuation part {part_number}). "
-            f"{fence_note} Preserve formatting and finish cleanly."
+            f"[SEAMLESS CONTINUATION PART {part_number}] "
+            f"Continue IMMEDIATELY from the EXACT last character of your previous assistant message above. "
+            f"{fence_note} "
+            f"STRICT RULES: 1) Do NOT greet (no Hello/Hi/Sure). "
+            f"2) Do NOT apologize, mention token limits, or suggest chapter-by-chapter mode. "
+            f"3) Do NOT restart or repeat already-written text. "
+            f"4) Output ONLY the next continuation characters/words directly until genuinely complete."
         )
 
         msgs = [dict(m) for m in base_messages]

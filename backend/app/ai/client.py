@@ -22,18 +22,31 @@ from typing import Any, AsyncGenerator, Callable, Dict, Iterator, List, Optional
 import httpx
 
 from app.ai.registry import AIModelConfig, NVIDIA_DEFAULT_BASE_URL, NVIDIA_DEFAULT_MODEL_ID
-from backend.app.core.contracts import (
-    APPROVED_NVIDIA_HOSTS,
-    FORBIDDEN_EXTERNAL_HOSTS,
-    InferenceBackendType,
-    InferenceRequestContract,
-    InferenceResponseContract,
-    LumoErrorCode,
-    ServiceErrorResult,
-)
+
+try:
+    from app.core.contracts import (
+        APPROVED_NVIDIA_HOSTS,
+        FORBIDDEN_EXTERNAL_HOSTS,
+        InferenceBackendType,
+        InferenceRequestContract,
+        InferenceResponseContract,
+        LumoErrorCode,
+        ServiceErrorResult,
+    )
+except ImportError:
+    from backend.app.core.contracts import (  # type: ignore
+        APPROVED_NVIDIA_HOSTS,
+        FORBIDDEN_EXTERNAL_HOSTS,
+        InferenceBackendType,
+        InferenceRequestContract,
+        InferenceResponseContract,
+        LumoErrorCode,
+        ServiceErrorResult,
+    )
 
 logger = logging.getLogger("lumo.ai.client")
 _NVAPI_KEY_RE = re.compile(r"nvapi-[A-Za-z0-9_\-]{8,}")
+_STREAM_HTTP_TIMEOUT = httpx.Timeout(connect=15.0, read=None, write=30.0, pool=15.0)
 
 
 def redact_secrets(text: str, extra_secrets: Optional[List[str]] = None) -> str:
@@ -162,12 +175,18 @@ class SelfHostedInferenceClient:
         return os.getenv("NVIDIA_API_KEY", "").strip()
 
     def _get_nvidia_base_url(self) -> str:
-        url = os.getenv("NVIDIA_API_BASE_URL", NVIDIA_DEFAULT_BASE_URL).strip() or NVIDIA_DEFAULT_BASE_URL
+        url = (
+            os.getenv("NVIDIA_API_BASE_URL", NVIDIA_DEFAULT_BASE_URL).strip()
+            or NVIDIA_DEFAULT_BASE_URL
+        )
         self._validate_endpoint_url(url)
         return url.rstrip("/")
 
     def _get_nvidia_model_id(self) -> str:
-        return os.getenv("NVIDIA_MODEL_ID", NVIDIA_DEFAULT_MODEL_ID).strip() or NVIDIA_DEFAULT_MODEL_ID
+        return (
+            os.getenv("NVIDIA_MODEL_ID", NVIDIA_DEFAULT_MODEL_ID).strip()
+            or NVIDIA_DEFAULT_MODEL_ID
+        )
 
     def _nvidia_enabled(self) -> bool:
         return bool(self._get_nvidia_api_key())
@@ -206,18 +225,24 @@ class SelfHostedInferenceClient:
 
     def resolve_backend_type(self) -> InferenceBackendType:
         if self._test_transport is not None:
-            return InferenceBackendType.NVIDIA_NIM if self._nvidia_enabled() else InferenceBackendType.LLAMA_CPP
-        if self._nvidia_enabled() and self.backend_type_raw in ("", "unconfigured", "auto", "nvidia", "nvidia_nim"):
+            return (
+                InferenceBackendType.NVIDIA_NIM
+                if self._nvidia_enabled()
+                else InferenceBackendType.LLAMA_CPP
+            )
+        # Prefer NVIDIA NIM automatically whenever NVIDIA_API_KEY is set and no custom endpoint URL overrides it
+        if self._nvidia_enabled() and (
+            self.backend_type_raw in ("", "unconfigured", "auto", "nvidia", "nvidia_nim")
+            or not self.endpoint_url
+        ):
             return InferenceBackendType.NVIDIA_NIM
         if not self.endpoint_url and not self.model_weights_path:
-            if self._nvidia_enabled():
-                return InferenceBackendType.NVIDIA_NIM
             return InferenceBackendType.UNCONFIGURED
         if self.backend_type_raw in ("nvidia", "nvidia_nim"):
             return InferenceBackendType.NVIDIA_NIM
-        if self.backend_type_raw in ("vllm",):
+        if self.backend_type_raw == "vllm":
             return InferenceBackendType.VLLM
-        if self.backend_type_raw in ("ollama",):
+        if self.backend_type_raw == "ollama":
             return InferenceBackendType.OLLAMA_LOCAL
         if self.endpoint_url and "11434" in self.endpoint_url:
             return InferenceBackendType.OLLAMA_LOCAL
@@ -688,7 +713,7 @@ class SelfHostedInferenceClient:
 class AIInferenceClient(SelfHostedInferenceClient):
     """
     Unified async adapter for NVIDIA Nemotron 3 Ultra 550B (shared across all 4 LUMO tiers)
-    and self-hosted runtimes with true SSE streaming and separate reasoning vs content events.
+    and self-hosted runtimes with true SSE streaming, zero-read-timeout streams, and pre-token retries.
     """
 
     def __init__(
@@ -710,7 +735,12 @@ class AIInferenceClient(SelfHostedInferenceClient):
     def _get_async_http(self) -> httpx.AsyncClient:
         if self._async_http is None or self._async_http.is_closed:
             self._async_http = httpx.AsyncClient(
-                timeout=httpx.Timeout(self.timeout_seconds, connect=15.0),
+                timeout=httpx.Timeout(
+                    connect=15.0,
+                    read=self.timeout_seconds,
+                    write=30.0,
+                    pool=15.0,
+                ),
                 limits=httpx.Limits(max_connections=64, max_keepalive_connections=24),
             )
         return self._async_http
@@ -854,57 +884,86 @@ class AIInferenceClient(SelfHostedInferenceClient):
 
             try:
                 client = self._get_async_http()
-                async with client.stream("POST", url, json=payload, headers=headers) as response:
-                    if response.status_code == 429:
-                        body = await response.aread()
-                        safe_body = redact_secrets(body.decode("utf-8", "ignore")[:240], [api_key_secret])
-                        raise InferenceConfigurationError(
-                            LumoErrorCode.RATE_LIMIT_EXCEEDED,
-                            f"[{LumoErrorCode.RATE_LIMIT_EXCEEDED.value}] Upstream provider rate-limited (HTTP 429): {safe_body}",
-                        )
-                    if response.status_code >= 400:
-                        body = await response.aread()
-                        safe_body = redact_secrets(body.decode("utf-8", "ignore")[:240], [api_key_secret])
-                        raise InferenceConfigurationError(
-                            LumoErrorCode.AI_SERVICE_UNAVAILABLE,
-                            f"[{LumoErrorCode.AI_SERVICE_UNAVAILABLE.value}] Upstream returned HTTP {response.status_code}: {safe_body}",
-                        )
+                max_stream_attempts = self.max_retries + 1
 
-                    async for line in response.aiter_lines():
-                        if self.is_cancelled(req_id):
-                            finish_reason = "cancelled"
-                            break
-                        if not line or not line.startswith("data:"):
+                for attempt in range(max_stream_attempts):
+                    if self.is_cancelled(req_id):
+                        finish_reason = "cancelled"
+                        break
+                    try:
+                        async with client.stream(
+                            "POST",
+                            url,
+                            json=payload,
+                            headers=headers,
+                            timeout=_STREAM_HTTP_TIMEOUT,
+                        ) as response:
+                            if response.status_code in (429, 502, 503, 504) and attempt < max_stream_attempts - 1:
+                                await response.aread()
+                                await asyncio.sleep(1.0 * (attempt + 1))
+                                continue
+
+                            if response.status_code == 429:
+                                body = await response.aread()
+                                safe_body = redact_secrets(body.decode("utf-8", "ignore")[:240], [api_key_secret])
+                                raise InferenceConfigurationError(
+                                    LumoErrorCode.RATE_LIMIT_EXCEEDED,
+                                    f"[{LumoErrorCode.RATE_LIMIT_EXCEEDED.value}] Upstream provider rate-limited (HTTP 429): {safe_body}",
+                                )
+                            if response.status_code >= 400:
+                                body = await response.aread()
+                                safe_body = redact_secrets(body.decode("utf-8", "ignore")[:240], [api_key_secret])
+                                raise InferenceConfigurationError(
+                                    LumoErrorCode.AI_SERVICE_UNAVAILABLE,
+                                    f"[{LumoErrorCode.AI_SERVICE_UNAVAILABLE.value}] Upstream returned HTTP {response.status_code}: {safe_body}",
+                                )
+
+                            async for line in response.aiter_lines():
+                                if self.is_cancelled(req_id):
+                                    finish_reason = "cancelled"
+                                    break
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                data_str = line[5:].strip()
+                                if not data_str or data_str == "[DONE]":
+                                    break
+                                try:
+                                    parsed = json.loads(data_str)
+                                except json.JSONDecodeError:
+                                    continue
+
+                                if isinstance(parsed.get("usage"), dict):
+                                    usage_data = parsed["usage"]
+
+                                choices = parsed.get("choices") or []
+                                if not choices:
+                                    continue
+                                choice0 = choices[0]
+                                if choice0.get("finish_reason"):
+                                    finish_reason = str(choice0["finish_reason"])
+
+                                delta_obj = choice0.get("delta") or {}
+                                reasoning_delta = delta_obj.get("reasoning_content")
+                                if reasoning_delta:
+                                    yield {"type": "reasoning", "delta": str(reasoning_delta)}
+
+                                content_delta = delta_obj.get("content")
+                                if content_delta is None and "content" in parsed and not delta_obj:
+                                    content_delta = parsed.get("content")
+                                if content_delta:
+                                    emitted_chunks += 1
+                                    yield {"type": "content", "delta": str(content_delta)}
+                        break
+                    except InferenceConfigurationError:
+                        raise
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        # Retry transient connection resets ONLY before any token has been streamed
+                        if emitted_chunks == 0 and attempt < max_stream_attempts - 1:
+                            await asyncio.sleep(1.0 * (attempt + 1))
                             continue
-                        data_str = line[5:].strip()
-                        if not data_str or data_str == "[DONE]":
-                            break
-                        try:
-                            parsed = json.loads(data_str)
-                        except json.JSONDecodeError:
-                            continue
-
-                        if isinstance(parsed.get("usage"), dict):
-                            usage_data = parsed["usage"]
-
-                        choices = parsed.get("choices") or []
-                        if not choices:
-                            continue
-                        choice0 = choices[0]
-                        if choice0.get("finish_reason"):
-                            finish_reason = str(choice0["finish_reason"])
-
-                        delta_obj = choice0.get("delta") or {}
-                        reasoning_delta = delta_obj.get("reasoning_content")
-                        if reasoning_delta:
-                            yield {"type": "reasoning", "delta": str(reasoning_delta)}
-
-                        content_delta = delta_obj.get("content")
-                        if content_delta is None and "content" in parsed and not delta_obj:
-                            content_delta = parsed.get("content")
-                        if content_delta:
-                            emitted_chunks += 1
-                            yield {"type": "content", "delta": str(content_delta)}
+                        raise
 
                 latency_ms = (time.perf_counter() - start_ts) * 1000.0
                 tps = (emitted_chunks / (latency_ms / 1000.0)) if latency_ms > 0 else 0.0

@@ -1357,24 +1357,38 @@ export const LumoChatWorkspace: React.FC<{
       const clean = text
         .replace(FENCE_STRIP_RE, " Code block omitted. ")
         .replace(/[#*_\u0060>]/g, "")
-        .slice(0, 2000);
+        .slice(0, 1200)
+        .trim();
+      if (!clean) {
+        onDone?.();
+        return;
+      }
+      let finished = false;
+      const finishOnce = () => {
+        if (finished) return;
+        finished = true;
+        setSpeakingMsgId(null);
+        setVoiceOrbState("idle");
+        onDone?.();
+      };
       const utter = new SpeechSynthesisUtterance(clean);
+      utter.lang = "en-IN";
       utter.rate = ttsRate;
       utter.onstart = () => {
         if (msgId) setSpeakingMsgId(msgId);
         setVoiceOrbState("speaking");
       };
-      utter.onend = () => {
-        setSpeakingMsgId(null);
-        setVoiceOrbState("idle");
-        onDone?.();
-      };
-      utter.onerror = () => {
-        setSpeakingMsgId(null);
-        setVoiceOrbState("idle");
-        onDone?.();
-      };
-      window.speechSynthesis.speak(utter);
+      utter.onend = finishOnce;
+      utter.onerror = finishOnce;
+      // Android Chrome needs a short tick after cancel() before speak()
+      setTimeout(() => {
+        try {
+          window.speechSynthesis.resume?.();
+          window.speechSynthesis.speak(utter);
+        } catch {
+          finishOnce();
+        }
+      }, 80);
     },
     [ttsRate]
   );
@@ -1460,12 +1474,15 @@ export const LumoChatWorkspace: React.FC<{
         voiceTalkActiveRef.current = false;
         return;
       }
+      if (voiceTalkActiveRef.current && (errCode === "no-speech" || errCode === "aborted")) {
+        setVoiceTalkCaption("Listening... speak anytime");
+        setTimeout(() => {
+          if (voiceTalkActiveRef.current) void startLiveVoiceTurn();
+        }, 450);
+        return;
+      }
       setVoiceOrbState("idle");
-      setVoiceTalkCaption(
-        errCode === "no-speech"
-          ? "No speech detected — tap the orb and speak clearly"
-          : "Mic paused — tap the orb to speak again"
-      );
+      setVoiceTalkCaption("Mic paused — tap the orb to speak again");
     };
 
     rec.onend = async () => {
@@ -1473,9 +1490,16 @@ export const LumoChatWorkspace: React.FC<{
       handledEnd = true;
       cleanupAudio();
       const spoken = (finalSpoken.trim() || lastInterim.trim());
-      if (!spoken || !voiceTalkActiveRef.current) {
+      if (!voiceTalkActiveRef.current) {
         setVoiceOrbState("idle");
         setVoiceTalkCaption("Tap the orb to speak");
+        return;
+      }
+      if (!spoken) {
+        setVoiceTalkCaption("Listening... speak anytime");
+        setTimeout(() => {
+          if (voiceTalkActiveRef.current) void startLiveVoiceTurn();
+        }, 450);
         return;
       }
       setVoiceOrbState("processing");

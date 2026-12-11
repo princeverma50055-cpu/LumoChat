@@ -233,7 +233,7 @@ class UnifiedChatPipeline:
             }
 
             # Instant Semantic Cache Hit (only if no user-specific PII was redacted)
-            if decision.cache_hit and vault_token_count == 0:
+            if decision.cache_hit and vault_token_count == 0 and not attachments:
                 cached = hybrid_router.lookup_semantic_cache(
                     sanitized_prompt, decision.policy
                 )
@@ -399,7 +399,7 @@ class UnifiedChatPipeline:
             # Multimodal Vision Route when user attached screenshot(s)/image(s)
             if image_data_urls and ai_client._nvidia_enabled():
                 import os as _os
-                _vlm_model = _os.getenv("NVIDIA_VISION_MODEL_ID", "meta/llama-3.2-90b-vision-instruct").strip()
+                _vlm_model = _os.getenv("NVIDIA_VISION_MODEL_ID", "nvidia/nemotron-3.5-super-vl-120b-a12b").strip()
                 _vlm_url = ai_client._resolve_chat_completions_url(ai_client.resolve_backend_type())
                 _vlm_headers = ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)
                 _vlm_content: List[Dict[str, Any]] = [

@@ -11,7 +11,9 @@ from typing import Any, AsyncGenerator, Dict, List, Optional, Set
 from urllib.parse import urlparse, urlunparse
 import uuid
 
-from app.ai.client import InferenceConfigurationError, ai_client
+import httpx
+
+from app.ai.client import InferenceConfigurationError, ai_client, redact_secrets
 from app.ai.cognitive_pipeline import ThinkTagStreamFilter
 from app.ai.registry import model_registry
 from app.core.contracts import LumoErrorCode
@@ -19,6 +21,7 @@ from app.net.safe_fetch import SSRFBlockedError, safe_fetch_text
 from app.search.engine import lumo_search_engine
 
 logger = logging.getLogger("lumo.ai.deep_research")
+STREAM_TIMEOUT = httpx.Timeout(connect=15.0, read=None, write=30.0, pool=15.0)
 
 DEPTH_CONFIG: Dict[str, Dict[str, int]] = {
     "quick": {
@@ -96,7 +99,6 @@ def canonicalize_url(raw_url: str) -> str:
         if netloc.startswith("www."):
             netloc = netloc[4:]
         path = parsed.path.rstrip("/") or "/"
-        # Strip common tracking query params while preserving meaningful query keys
         clean_params = []
         if parsed.query:
             for part in parsed.query.split("&"):
@@ -147,10 +149,10 @@ def build_deterministic_subqueries(query: str, max_subqueries: int) -> List[str]
     base = query.strip()
     candidates = [
         base,
-        f"{base} architecture technical analysis",
-        f"{base} benchmarks comparison latest data",
-        f"{base} challenges limitations criticism",
-        f"{base} real world case studies implementation",
+        f"{base} overview process mechanism",
+        f"{base} key facts scientific data",
+        f"{base} challenges limitations factors",
+        f"{base} real world examples applications",
     ]
     seen: Set[str] = set()
     result: List[str] = []
@@ -167,26 +169,27 @@ def build_deterministic_subqueries(query: str, max_subqueries: int) -> List[str]
 class DeepResearchEngine:
     """
     Autonomous multi-wave Deep Research orchestrator.
-    100% self-hosted: uses SearXNG + SSRF-safe fetcher + self-hosted OpenAI-compatible LLM.
-    Never fabricates reports when search or LLM runtimes are unconfigured.
+    Uses SearXNG when configured, and seamlessly falls back to zero-config DuckDuckGo +
+    Wikipedia + SSRF-safe page extraction so Deep Research always works out-of-the-box.
     """
 
-    def __init__(self, max_per_domain: int = 2, fetch_concurrency: int = 6) -> None:
+    def __init__(self, max_per_domain: int = 3, fetch_concurrency: int = 6) -> None:
         self.max_per_domain = max_per_domain
         self.fetch_concurrency = fetch_concurrency
 
     def get_readiness(self) -> Dict[str, Any]:
-        search_ready = bool(lumo_search_engine.searxng_url)
+        searxng_ready = bool(lumo_search_engine.searxng_url)
         llm_ready = ai_client.is_configured()
         return {
-            "ready": search_ready and llm_ready,
-            "searxng_configured": search_ready,
+            "ready": llm_ready,
+            "searxng_configured": searxng_ready,
+            "search_provider": lumo_search_engine.active_provider(),
             "llm_configured": llm_ready,
             "supported_depths": list(DEPTH_CONFIG.keys()),
             "detail": (
                 None
-                if (search_ready and llm_ready)
-                else "Configure both LUMO_SEARXNG_URL and LUMO_INFERENCE_BASE_URL for Deep Research Mode."
+                if llm_ready
+                else "Set NVIDIA_API_KEY or LUMO_INFERENCE_BASE_URL to synthesize Deep Research reports."
             ),
         }
 
@@ -196,12 +199,11 @@ class DeepResearchEngine:
         model_slug: str,
         max_subqueries: int,
     ) -> ResearchPlan:
-        """Asks the self-hosted LLM to decompose the topic into targeted JSON sub-queries."""
         fallback = ResearchPlan(
             original_query=query,
             depth="deep",
             sub_queries=build_deterministic_subqueries(query, max_subqueries),
-            focus_areas=["Core facts & definitions", "Data & benchmarks", "Risks & trade-offs"],
+            focus_areas=["Core mechanism & definitions", "Evidence & data", "Factors & trade-offs"],
         )
         try:
             backend = ai_client.resolve_backend_type()
@@ -229,7 +231,12 @@ class DeepResearchEngine:
                 "max_tokens": 350,
                 "stream": False,
             }
-            resp = await http_client.post(url, json=payload, timeout=15.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True))
+            resp = await http_client.post(
+                url,
+                json=payload,
+                timeout=15.0,
+                headers=ai_client._build_request_headers(backend, stream=False),
+            )
             if resp.status_code >= 400:
                 return fallback
 
@@ -315,6 +322,7 @@ class DeepResearchEngine:
                         domain=domain,
                         title=str(getattr(item, "title", "") or domain).strip(),
                         snippet=str(getattr(item, "snippet", "") or "").strip(),
+                        extracted_text=str(getattr(item, "extracted_content", "") or "").strip(),
                     )
                 )
         return collected
@@ -329,6 +337,12 @@ class DeepResearchEngine:
 
         async def _fetch_one(src: ResearchSource) -> ResearchSource:
             async with sem:
+                if src.extracted_text and len(src.extracted_text) >= 200:
+                    src.extracted_text = src.extracted_text[:max_chars]
+                    src.word_count = len(src.extracted_text.split())
+                    src.score = score_source_relevance(query, src.title, src.extracted_text)
+                    src.fetch_status = "ok"
+                    return src
                 try:
                     resp = await safe_fetch_text(src.url, timeout_seconds=7.0, max_bytes=160_000)
                     cleaned = clean_html_to_text(resp.text, max_chars=max_chars)
@@ -348,7 +362,11 @@ class DeepResearchEngine:
                 return src
 
         fetched = await asyncio.gather(*[_fetch_one(s) for s in sources])
-        valid = [s for s in fetched if s.fetch_status != "blocked_ssrf" and (s.extracted_text or s.snippet)]
+        valid = [
+            s
+            for s in fetched
+            if s.fetch_status != "blocked_ssrf" and (s.extracted_text or s.snippet)
+        ]
         valid.sort(key=lambda s: s.score, reverse=True)
         return valid
 
@@ -359,6 +377,26 @@ class DeepResearchEngine:
         ranked_sources: List[ResearchSource],
         model_display_name: str,
     ) -> List[Dict[str, str]]:
+        if not ranked_sources:
+            system_prompt = (
+                f"You are LUMO Deep Research ({model_display_name}). "
+                "Live web search returned 0 reachable external sources for this run. "
+                "Write a comprehensive, structured research report using your core knowledge, "
+                "explicitly noting at the top that live web verification was offline for this run. "
+                "Use clear Markdown headings: ## Executive Summary, ## Key Findings, ## Detailed Analysis, "
+                "and ## Knowledge Gaps. Match the user's language (English or Hinglish)."
+            )
+            return [
+                {"role": "system", "content": system_prompt},
+                {
+                    "role": "user",
+                    "content": (
+                        f"Research Question: {query}\n"
+                        f"Focus Areas: {', '.join(plan.focus_areas)}"
+                    ),
+                },
+            ]
+
         evidence_blocks: List[str] = []
         for src in ranked_sources:
             block = (
@@ -419,34 +457,21 @@ class DeepResearchEngine:
             else cfg["max_sources"]
         )
 
-        # Honest readiness checks before doing any work
-        if not lumo_search_engine.searxng_url:
-            yield {
-                "event": "error",
-                "data": {
-                    "code": "SEARCH_NOT_CONFIGURED",
-                    "error": (
-                        "SEARCH_NOT_CONFIGURED — Set LUMO_SEARXNG_URL to a self-hosted SearXNG "
-                        "instance to run Deep Research Mode."
-                    ),
-                },
-            }
-            return
-
         if not ai_client.is_configured():
             yield {
                 "event": "error",
                 "data": {
                     "code": LumoErrorCode.MODEL_NOT_CONFIGURED.value,
                     "error": (
-                        "MODEL_NOT_CONFIGURED — Connect a self-hosted inference server "
-                        "(LUMO_INFERENCE_BASE_URL) to synthesize Deep Research reports."
+                        "MODEL_NOT_CONFIGURED — Set NVIDIA_API_KEY or LUMO_INFERENCE_BASE_URL "
+                        "to synthesize Deep Research reports."
                     ),
                 },
             }
             return
 
         model = model_registry.get_model(model_slug)
+        search_provider = lumo_search_engine.active_provider()
 
         # Stage 1: Research Planning
         plan = await self._plan_queries_with_llm(query, model.slug, cfg["max_subqueries"])
@@ -457,6 +482,7 @@ class DeepResearchEngine:
                 "request_id": req_id,
                 "depth": clean_depth,
                 "model_slug": model.slug,
+                "search_provider": search_provider,
                 "sub_queries": plan.sub_queries,
                 "focus_areas": plan.focus_areas,
             },
@@ -471,7 +497,12 @@ class DeepResearchEngine:
 
         yield {
             "event": "search_wave",
-            "data": {"wave": 1, "queries": plan.sub_queries, "status": "searching"},
+            "data": {
+                "wave": 1,
+                "queries": plan.sub_queries,
+                "provider": search_provider,
+                "status": "searching",
+            },
         }
 
         wave1_candidates = await self._execute_search_wave(
@@ -493,18 +524,18 @@ class DeepResearchEngine:
             max_chars=cfg["max_chars_per_source"],
         )
 
-        # Stage 4: Iterative Gap Analysis (Wave 2 if depth allows and coverage is low)
+        # Stage 4: Iterative Gap Analysis (Wave 2)
         high_quality_count = sum(1 for s in ranked if s.score >= 0.45)
         if cfg["max_waves"] >= 2 and high_quality_count < max(4, target_sources // 2):
             gap_queries = [
-                f"{query} detailed report statistics",
-                f"{query} primary sources official documentation",
+                f"{query} scientific explanation details",
+                f"{query} encyclopedia overview",
             ]
             yield {
                 "event": "gap_analysis",
                 "data": {
                     "wave": 2,
-                    "reason": f"Only {high_quality_count} high-confidence sources found in Wave 1; expanding search.",
+                    "reason": f"Found {high_quality_count} high-confidence sources in Wave 1; expanding search.",
                     "follow_up_queries": gap_queries,
                 },
             }
@@ -529,23 +560,17 @@ class DeepResearchEngine:
             src.index = idx
             yield {"event": "citation", "data": src.to_citation()}
 
-        if not final_sources:
-            yield {
-                "event": "error",
-                "data": {
-                    "code": "NO_SOURCES_FOUND",
-                    "error": "No accessible public web sources matched your research query.",
-                },
-            }
-            return
-
         if ai_client.is_cancelled(req_id):
             return
 
-        # Stage 5: Streaming Cited Synthesis
+        # Stage 5: Streaming Cited Synthesis (runs even if 0 external sources with explicit notice)
         yield {
             "event": "synthesis_started",
-            "data": {"sources_used": len(final_sources), "model_slug": model.slug},
+            "data": {
+                "sources_used": len(final_sources),
+                "model_slug": model.slug,
+                "search_provider": search_provider,
+            },
         }
 
         messages = self._build_synthesis_messages(
@@ -558,6 +583,9 @@ class DeepResearchEngine:
         backend = ai_client.resolve_backend_type()
         url = ai_client._resolve_chat_completions_url(backend)
         http_client = ai_client._get_async_http()
+        headers = ai_client._build_request_headers(backend, stream=True)
+        api_key_secret = ai_client._get_nvidia_api_key()
+
         payload = {
             "model": model.resolve_upstream_model(),
             "messages": messages,
@@ -566,48 +594,77 @@ class DeepResearchEngine:
             "stream": True,
         }
 
-        think_filter = ThinkTagStreamFilter()
-        try:
-            async with http_client.stream("POST", url, json=payload, timeout=180.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)) as resp:
-                if resp.status_code >= 400:
-                    raise InferenceConfigurationError(
-                        LumoErrorCode.AI_SERVICE_UNAVAILABLE,
-                        f"Inference server returned HTTP {resp.status_code}",
-                    )
-                async for line in resp.aiter_lines():
-                    if ai_client.is_cancelled(req_id):
-                        break
-                    if not line or not line.startswith("data:"):
-                        continue
-                    data_str = line[5:].strip()
-                    if data_str == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data_str)
-                        delta = (
-                            ((chunk.get("choices") or [{}])[0].get("delta") or {}).get("content")
-                            or ""
+        emitted_any = False
+        last_err = "Synthesis returned empty output."
+
+        for attempt in range(3):
+            think_filter = ThinkTagStreamFilter()
+            try:
+                async with http_client.stream(
+                    "POST",
+                    url,
+                    json=payload,
+                    timeout=STREAM_TIMEOUT,
+                    headers=headers,
+                ) as resp:
+                    if resp.status_code in (429, 502, 503, 504) and attempt < 2:
+                        body = (await resp.aread()).decode("utf-8", "ignore")[:200]
+                        last_err = redact_secrets(
+                            f"HTTP {resp.status_code}: {body}", [api_key_secret]
                         )
-                        if delta:
-                            clean_delta = think_filter.feed(delta)
-                            if clean_delta:
-                                yield {
-                                    "event": "token",
-                                    "data": {"delta": clean_delta, "model": model.slug},
-                                }
-                    except json.JSONDecodeError:
+                        await asyncio.sleep(1.2 * (attempt + 1))
                         continue
 
-            tail = think_filter.flush()
-            if tail:
-                yield {"event": "token", "data": {"delta": tail, "model": model.slug}}
+                    if resp.status_code >= 400:
+                        body = (await resp.aread()).decode("utf-8", "ignore")[:200]
+                        raise InferenceConfigurationError(
+                            LumoErrorCode.AI_SERVICE_UNAVAILABLE,
+                            redact_secrets(
+                                f"Inference server returned HTTP {resp.status_code}: {body}",
+                                [api_key_secret],
+                            ),
+                        )
 
-        except Exception as exc:
-            yield {
-                "event": "error",
-                "data": {"code": "AI_SERVICE_UNAVAILABLE", "error": str(exc)},
-            }
-            return
+                    async for line in resp.aiter_lines():
+                        if ai_client.is_cancelled(req_id):
+                            break
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data_str)
+                            delta = (
+                                ((chunk.get("choices") or [{}])[0].get("delta") or {}).get("content")
+                                or ""
+                            )
+                            if delta:
+                                clean_delta = think_filter.feed(delta)
+                                if clean_delta:
+                                    emitted_any = True
+                                    yield {
+                                        "event": "token",
+                                        "data": {"delta": clean_delta, "model": model.slug},
+                                    }
+                        except json.JSONDecodeError:
+                            continue
+
+                tail = think_filter.flush()
+                if tail:
+                    emitted_any = True
+                    yield {"event": "token", "data": {"delta": tail, "model": model.slug}}
+                break
+            except Exception as exc:
+                last_err = redact_secrets(str(exc), [api_key_secret])
+                if not emitted_any and attempt < 2:
+                    await asyncio.sleep(1.2 * (attempt + 1))
+                    continue
+                yield {
+                    "event": "error",
+                    "data": {"code": "AI_SERVICE_UNAVAILABLE", "error": last_err},
+                }
+                return
 
         total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         yield {
@@ -617,6 +674,7 @@ class DeepResearchEngine:
                 "depth": clean_depth,
                 "model_slug": model.slug,
                 "sources_count": len(final_sources),
+                "search_provider": search_provider,
                 "total_latency_ms": total_ms,
             },
         }

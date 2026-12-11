@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect } from "react";
+import { consumeSseStream } from "../lib/sse";
 
 export type ResponseLengthMode = "short" | "balanced" | "detailed";
 
@@ -83,6 +84,17 @@ const STORAGE_KEYS = {
   SAVED_RESPONSES: "lumo_saved_responses_v2",
 };
 
+const MAX_CLIENT_AUTO_CONTINUES = 3;
+
+const IGNORED_META_EVENTS = new Set([
+  "pipeline_firewall",
+  "pipeline_memory",
+  "pipeline_routing",
+  "firewall",
+  "memory",
+  "router",
+]);
+
 function makeId(prefix: string): string {
   return prefix + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
 }
@@ -104,6 +116,23 @@ function safeWriteStorage<T>(key: string, value: T): void {
   } catch {
     // Ignore storage quota errors safely
   }
+}
+
+function hasUnclosedCodeFence(text: string): boolean {
+  const matches = text.match(/```/g);
+  return Boolean(matches && matches.length % 2 === 1);
+}
+
+function stripDuplicateContinuationOverlap(existing: string, incoming: string): string {
+  if (!existing || !incoming) return incoming;
+  const tail = existing.slice(-160);
+  const maxCheck = Math.min(tail.length, incoming.length, 160);
+  for (let len = maxCheck; len >= 20; len--) {
+    if (tail.endsWith(incoming.slice(0, len))) {
+      return incoming.slice(len);
+    }
+  }
+  return incoming;
 }
 
 export function useLumoChat({
@@ -148,8 +177,24 @@ export function useLumoChat({
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [isLoadingWorkspace, setIsLoadingWorkspace] = useState(true);
 
-  const abortRef = useRef<AbortController | null>(null);
+  const abortRef = useRef<AbortController null |>(null);
   const activeRequestIdRef = useRef<string | null>(null);
+
+  // Live refs eliminate stale React closures during stopGeneration & async stream commits (H9)
+  const streamingContentRef = useRef<string>("");
+  const streamingReasoningRef = useRef<string>("");
+  const activeLeafIdRef = useRef<string | null>(activeLeafId);
+  const activeConversationIdRef = useRef<string>(activeConversationId);
+  const activeUserNodeIdRef = useRef<string | null>(null);
+  const stoppedByUserRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    activeLeafIdRef.current = activeLeafId;
+  }, [activeLeafId]);
+
+  useEffect(() => {
+    activeConversationIdRef.current = activeConversationId;
+  }, [activeConversationId]);
 
   useEffect(() => {
     if (hasHydratedRef.current) return;
@@ -170,6 +215,7 @@ export function useLumoChat({
       if (existing && initialMsgsRef.current.length === 0) {
         setMessageTree(existing.messages);
         setActiveLeafId(existing.activeLeafId);
+        activeLeafIdRef.current = existing.activeLeafId;
         setActiveProjectId(existing.projectId);
       }
     } else {
@@ -249,7 +295,10 @@ export function useLumoChat({
     [messageTree]
   );
 
-  const selectBranchNode = useCallback((id: string) => setActiveLeafId(id), []);
+  const selectBranchNode = useCallback((id: string) => {
+    activeLeafIdRef.current = id;
+    setActiveLeafId(id);
+  }, []);
 
   const estimateTokens = (s: string) => Math.max(1, Math.ceil(s.length / 4));
 
@@ -270,23 +319,39 @@ export function useLumoChat({
           : "");
       if (!text && !attachments.length) return null;
 
+      // Abort any previous in-flight generation cleanly
+      abortRef.current?.abort();
+      stoppedByUserRef.current = false;
+
       setIsStreaming(true);
+      streamingContentRef.current = "";
+      streamingReasoningRef.current = "";
       setStreamingContent("");
       setStreamingReasoning("");
       setContinuationPart(null);
-      setProcessingStage(thinkingLevel === "fast" ? "Generating fast reply..." : "Thinking with NVIDIA Nemotron 3 Ultra...");
+      setProcessingStage(
+        attachments.some((a) => a.type === "image" || a.dataUrl?.startsWith("data:image/"))
+          ? "Inspecting image with LUMO Vision..."
+          : webSearch
+          ? "Searching live web..."
+          : thinkingLevel === "fast"
+          ? "Generating fast reply..."
+          : "Thinking with LUMO..."
+      );
       setError(null);
       setLastFailedRequest(null);
 
       const hist = resolveActiveBranch();
-      const parentForUser = overrideParentId !== undefined ? overrideParentId : activeLeafId;
+      const parentForUser =
+        overrideParentId !== undefined ? overrideParentId : activeLeafIdRef.current;
       const uId = makeId("user");
       const reqId = makeId("sse");
       activeRequestIdRef.current = reqId;
+      activeUserNodeIdRef.current = uId;
 
       const userNode: ChatMessageNode = {
         id: uId,
-        conversation_id: activeConversationId,
+        conversation_id: activeConversationIdRef.current,
         parent_message_id: parentForUser,
         role: "user",
         content: text,
@@ -298,13 +363,14 @@ export function useLumoChat({
       };
 
       setMessageTree((p) => [...p, userNode]);
+      activeLeafIdRef.current = uId;
       setActiveLeafId(uId);
 
       if (hist.length === 0) {
         const autoTitle = text.slice(0, 42) + (text.length > 42 ? "…" : "");
         setConversations((prev) => {
           const next = prev.map((c) =>
-            c.id === activeConversationId ? { ...c, title: autoTitle } : c
+            c.id === activeConversationIdRef.current ? { ...c, title: autoTitle } : c
           );
           setTimeout(() => safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next), 0);
           return next;
@@ -317,101 +383,145 @@ export function useLumoChat({
       abortRef.current = ctrl;
       const t0 = Date.now();
 
-      try {
-        setProcessingStage(webSearch ? "Searching web..." : "Streaming response...");
+      let accumulated = "";
+      let accumulatedReasoning = "";
+      let continuationCount = 0;
+      let finishReason = "stop";
+      let finalTokenCount = 0;
+      let collectedSources: unknown[] = [];
+      let collectedMeta: Record<string, unknown> = {};
+      let lastStreamError: string | null = null;
 
-        const res = await fetch("/api/lumo", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "text/event-stream",
-            "X-Correlation-ID": reqId,
-          },
-          body: JSON.stringify({
-            prompt: text,
-            model_slug: modelSlug,
-            thinking_level: thinkingLevel,
-            response_length: responseLength,
-            project_instructions: activeProject?.instructions || undefined,
-            history: hist.slice(-12).map((m) => ({ role: m.role, content: m.content })),
-            attachments,
-            web_search: webSearch,
-            stream: true,
-          }),
-          signal: ctrl.signal,
-        });
+      const runSingleTurn = async (
+        turnPrompt: string,
+        turnHistory: Array<{ role: string; content: string }>,
+        turnAttachments: ChatAttachment[],
+        turnWebSearch: boolean,
+        turnReqId: string,
+        isContinuationRound: boolean
+      ): Promise<{
+        ok: boolean;
+        newChars: number;
+        completedCleanly: boolean;
+        streamErrored: boolean;
+        disconnectAfterTokens: boolean;
+      }> => {
+        let roundChunk = "";
+        let roundDoneReceived = false;
+        let roundStreamError: string | null = null;
+        let roundNewChars = 0;
 
-        const serverReqId = res.headers.get("x-lumo-request-id");
-        if (serverReqId) activeRequestIdRef.current = serverReqId;
+        try {
+          const res = await fetch("/api/lumo", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "text/event-stream",
+              "X-Correlation-ID": turnReqId,
+            },
+            body: JSON.stringify({
+              prompt: turnPrompt,
+              model_slug: modelSlug,
+              thinking_level: thinkingLevel,
+              response_length: responseLength,
+              project_instructions: activeProject?.instructions || undefined,
+              history: turnHistory,
+              attachments: turnAttachments,
+              web_search: turnWebSearch,
+              stream: true,
+            }),
+            signal: ctrl.signal,
+          });
 
-        const contentType = res.headers.get("content-type") || "";
+          const serverReqId = res.headers.get("x-lumo-request-id");
+          if (serverReqId) activeRequestIdRef.current = serverReqId;
 
-        if (
-          res.ok &&
-          (contentType.includes("text/event-stream") || contentType.includes("text/plain"))
-        ) {
-          const reader = res.body?.getReader();
-          if (!reader) throw new Error("Stream reader unavailable");
-          const decoder = new TextDecoder();
-          let carry = "";
-          let currentEvent = "message";
-          let accumulated = "";
-          let accumulatedReasoning = "";
-          let streamError: string | null = null;
-          let continuationCount = 0;
-          let finishReason = "stop";
-          let finalTokenCount = 0;
+          const contentType = res.headers.get("content-type") || "";
 
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            carry += decoder.decode(value, { stream: true });
+          if (res.ok && contentType.includes("text/event-stream") && res.body) {
+            setProcessingStage(
+              isContinuationRound
+                ? "Continuing seamlessly (Part " + (continuationCount + 1) + ")..."
+                : "Streaming response..."
+            );
 
-            if (contentType.includes("text/event-stream")) {
-              const lines = carry.split(/\r?\n/);
-              carry = lines.pop() ?? "";
-
-              for (const line of lines) {
-                if (!line.trim()) {
-                  currentEvent = "message";
-                  continue;
+            await consumeSseStream(
+              res.body,
+              ({ event, data }) => {
+                if (IGNORED_META_EVENTS.has(event)) return;
+                const payload = data.trim();
+                if (!payload || payload === "[DONE]") {
+                  roundDoneReceived = true;
+                  return;
                 }
-                if (line.startsWith("event:")) {
-                  currentEvent = line.slice(6).trim();
-                  continue;
-                }
-                if (!line.startsWith("data:")) continue;
-                const payload = line.slice(5).trim();
-                if (!payload || payload === "[DONE]") continue;
 
                 try {
                   const parsed = JSON.parse(payload);
-                  if (currentEvent === "reasoning") {
+                  if (event === "reasoning") {
                     const rDelta = String(parsed?.delta ?? "");
                     if (rDelta) {
                       accumulatedReasoning += rDelta;
+                      streamingReasoningRef.current = accumulatedReasoning;
                       setStreamingReasoning(accumulatedReasoning);
                       setProcessingStage("Thinking...");
                     }
-                  } else if (currentEvent === "continuation") {
+                  } else if (event === "continuation") {
                     const partNum = Number(parsed?.part || continuationCount + 2);
                     continuationCount = Math.max(continuationCount, partNum - 1);
                     setContinuationPart(partNum);
-                    setProcessingStage("Argon Ultra continuing seamlessly (Part " + partNum + ")...");
-                  } else if (currentEvent === "done") {
-                    if (typeof parsed?.continuation_count === "number") {
-                      continuationCount = parsed.continuation_count;
+                    setProcessingStage(
+                      "LUMO continuing seamlessly (Part " + partNum + ")..."
+                    );
+                  } else if (event === "sources") {
+                    if (Array.isArray(parsed?.sources)) {
+                      collectedSources = parsed.sources;
                     }
-                    if (typeof parsed?.finish_reason === "string") {
+                  } else if (event === "done" || event === "pipeline_complete") {
+                    roundDoneReceived = true;
+                    if (typeof parsed?.continuation_count === "number") {
+                      continuationCount = Math.max(
+                        continuationCount,
+                        parsed.continuation_count
+                      );
+                    }
+                    if (typeof parsed?.finish_reason === "string" && parsed.finish_reason) {
                       finishReason = parsed.finish_reason;
                     }
-                    if (typeof parsed?.completion_tokens === "number" && parsed.completion_tokens > 0) {
-                      finalTokenCount = parsed.completion_tokens;
-                    } else if (typeof parsed?.estimated_tokens === "number") {
-                      finalTokenCount = parsed.estimated_tokens;
+                    if (
+                      typeof parsed?.completion_tokens === "number" &&
+                      parsed.completion_tokens > 0
+                    ) {
+                      finalTokenCount += parsed.completion_tokens;
+                    } else if (
+                      typeof parsed?.estimated_tokens === "number" &&
+                      parsed.estimated_tokens > 0
+                    ) {
+                      finalTokenCount += parsed.estimated_tokens;
                     }
-                  } else if (currentEvent === "error") {
-                    streamError = String(parsed?.error || parsed?.detail || "Upstream stream error.");
+                    if (parsed?.upstream_model) {
+                      collectedMeta.upstream_model = parsed.upstream_model;
+                    }
+                    if (typeof parsed?.cached === "boolean") {
+                      collectedMeta.cached = parsed.cached;
+                    }
+                    // If server sent final_text without prior token events, recover it cleanly
+                    if (
+                      !roundChunk &&
+                      !accumulated &&
+                      typeof parsed?.final_text === "string" &&
+                      parsed.final_text.trim()
+                    ) {
+                      roundChunk = parsed.final_text;
+                      roundNewChars = roundChunk.length;
+                      accumulated += roundChunk;
+                      streamingContentRef.current = accumulated;
+                      setStreamingContent(accumulated);
+                    }
+                  } else if (event === "error") {
+                    roundStreamError = String(
+                      parsed?.error || parsed?.detail || parsed?.message || "Upstream stream error."
+                    );
+                    lastStreamError = roundStreamError;
                   } else {
                     const delta =
                       parsed?.choices?.[0]?.delta?.content ??
@@ -419,120 +529,277 @@ export function useLumoChat({
                       parsed?.content ??
                       "";
                     if (typeof delta === "string" && delta) {
-                      accumulated += delta;
-                      setStreamingContent(accumulated);
+                      let cleanDelta = delta;
+                      if (isContinuationRound && roundNewChars === 0) {
+                        cleanDelta = stripDuplicateContinuationOverlap(accumulated, delta);
+                      }
+                      if (cleanDelta) {
+                        roundChunk += cleanDelta;
+                        roundNewChars += cleanDelta.length;
+                        accumulated += cleanDelta;
+                        streamingContentRef.current = accumulated;
+                        setStreamingContent(accumulated);
+                      }
                     }
                   }
                 } catch {
-                  if (currentEvent !== "reasoning") {
+                  if (event !== "reasoning") {
+                    roundChunk += payload;
+                    roundNewChars += payload.length;
                     accumulated += payload;
+                    streamingContentRef.current = accumulated;
                     setStreamingContent(accumulated);
                   }
                 }
+              },
+              {
+                signal: ctrl.signal,
+                onHeartbeat: () => {
+                  // Keep UI stage responsive during long thinking / continuation pauses
+                },
               }
-            } else {
-              accumulated += carry;
-              carry = "";
+            );
+
+            return {
+              ok: roundNewChars > 0 || (roundDoneReceived && !roundStreamError),
+              newChars: roundNewChars,
+              completedCleanly: roundDoneReceived && !roundStreamError,
+              streamErrored: Boolean(roundStreamError),
+              disconnectAfterTokens: !roundDoneReceived && roundNewChars > 0,
+            };
+          }
+
+          if (res.ok && contentType.includes("text/plain") && res.body) {
+            const plainText = await res.text();
+            if (plainText) {
+              const cleaned = isContinuationRound
+                ? stripDuplicateContinuationOverlap(accumulated, plainText)
+                : plainText;
+              roundNewChars = cleaned.length;
+              accumulated += cleaned;
+              streamingContentRef.current = accumulated;
               setStreamingContent(accumulated);
             }
+            return {
+              ok: roundNewChars > 0,
+              newChars: roundNewChars,
+              completedCleanly: true,
+              streamErrored: false,
+              disconnectAfterTokens: false,
+            };
           }
 
-          if (streamError && !accumulated.trim()) {
-            setError(streamError);
-            setLastFailedRequest({
-              content: text,
-              modelSlug,
-              thinkingLevel,
-              attachments,
-              webSearch,
-              responseLength,
-            });
-            return null;
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok || !d?.content) {
+            const statusLabel = d?.status ? String(d.status) : "HTTP_" + res.status;
+            lastStreamError =
+              d?.detail ||
+              d?.message ||
+              "[" + statusLabel + "] Model '" + modelSlug + "' is unavailable.";
+            return {
+              ok: false,
+              newChars: 0,
+              completedCleanly: false,
+              streamErrored: true,
+              disconnectAfterTokens: false,
+            };
           }
 
-          if (!accumulated.trim()) {
-            setError("Empty response received from LUMO.");
-            setLastFailedRequest({
-              content: text,
-              modelSlug,
-              thinkingLevel,
-              attachments,
-              webSearch,
-              responseLength,
-            });
-            return null;
+          const reply = String(d.content);
+          const cleanedReply = isContinuationRound
+            ? stripDuplicateContinuationOverlap(accumulated, reply)
+            : reply;
+          roundNewChars = cleanedReply.length;
+          accumulated += cleanedReply;
+          streamingContentRef.current = accumulated;
+          setStreamingContent(accumulated);
+          if (typeof d?.reasoning_content === "string" && d.reasoning_content.trim()) {
+            accumulatedReasoning += d.reasoning_content;
+            streamingReasoningRef.current = accumulatedReasoning;
+            setStreamingReasoning(accumulatedReasoning);
           }
+          if (d?.metrics?.finish_reason) finishReason = String(d.metrics.finish_reason);
+          if (d?.metrics?.completion_tokens) finalTokenCount += Number(d.metrics.completion_tokens);
+          if (d?.metadata && typeof d.metadata === "object") {
+            collectedMeta = { ...collectedMeta, ...(d.metadata as Record<string, unknown>) };
+          }
+          return {
+            ok: true,
+            newChars: roundNewChars,
+            completedCleanly: true,
+            streamErrored: false,
+            disconnectAfterTokens: false,
+          };
+        } catch (err) {
+          if ((err as Error)?.name === "AbortError") {
+            throw err;
+          }
+          lastStreamError =
+            (err as Error)?.message || "Connection interrupted while streaming from LUMO.";
+          return {
+            ok: roundNewChars > 0,
+            newChars: roundNewChars,
+            completedCleanly: false,
+            streamErrored: true,
+            disconnectAfterTokens: roundNewChars > 0 || accumulated.length > 0,
+          };
+        }
+      };
+
+      try {
+        const baseHistory = hist.slice(-14).map((m) => ({
+          role: m.role,
+          content: m.content,
+        }));
+
+        let result = await runSingleTurn(
+          text,
+          baseHistory,
+          attachments,
+          webSearch,
+          reqId,
+          false
+        );
+
+        // Seamless never-stop auto-continuation if serverless timed out mid-stream,
+        // hit token `length`, or left a markdown code block unclosed.
+        let clientContinues = 0;
+        while (
+          !ctrl.signal.aborted &&
+          !stoppedByUserRef.current &&
+          accumulated.trim().length > 0 &&
+          clientContinues < MAX_CLIENT_AUTO_CONTINUES
+        ) {
+          const needsContinue =
+            result.disconnectAfterTokens ||
+            (!result.completedCleanly && result.newChars > 0) ||
+            finishReason === "length" ||
+            hasUnclosedCodeFence(accumulated);
+
+          if (!needsContinue) break;
+
+          clientContinues += 1;
+          continuationCount += 1;
+          setContinuationPart(continuationCount + 1);
+          setProcessingStage(
+            "Auto-continuing seamlessly (Part " + (continuationCount + 1) + ")..."
+          );
+
+          const tailSnippet = accumulated.slice(-1800);
+          const contHistory = [
+            ...baseHistory.slice(-8),
+            { role: "user", content: text },
+            { role: "assistant", content: tailSnippet },
+          ];
+          const contPrompt = hasUnclosedCodeFence(accumulated)
+            ? "Continue the exact unfinished code block and remaining explanation from the very last character above. Do NOT repeat previous lines."
+            : "Continue seamlessly from the exact last sentence above without repeating anything already written. Finish the response completely.";
+
+          finishReason = "stop";
+          result = await runSingleTurn(
+            contPrompt,
+            contHistory,
+            [],
+            false,
+            makeId("sse-cont"),
+            true
+          );
+
+          if (result.newChars < 12) {
+            if (!result.completedCleanly) {
+              finishReason = "truncated";
+            }
+            break;
+          }
+        }
+
+        if (stoppedByUserRef.current) {
+          return accumulated.trim() || null;
+        }
+
+        // Never discard streamed text on mid-stream disconnect: commit partial cleanly
+        if (accumulated.trim().length > 0) {
+          const finalReason =
+            !result.completedCleanly && finishReason === "stop"
+              ? "truncated"
+              : finishReason;
 
           const aId = makeId("assistant");
+          const metadataObj: Record<string, unknown> = {
+            ...collectedMeta,
+            ...(collectedSources.length ? { sources: collectedSources } : {}),
+            ...(finalReason === "truncated" ? { partial_recovery: true } : {}),
+          };
+
           setMessageTree((p) => [
             ...p,
             {
               id: aId,
-              conversation_id: activeConversationId,
+              conversation_id: activeConversationIdRef.current,
               parent_message_id: uId,
               role: "assistant",
               content: accumulated,
               reasoning_content: accumulatedReasoning || undefined,
               continuation_count: continuationCount || undefined,
-              finish_reason: finishReason,
+              finish_reason: finalReason,
               token_count: finalTokenCount || estimateTokens(accumulated),
               latency_ms: Date.now() - t0,
               created_at: new Date().toISOString(),
               model_id: modelSlug,
               thinking_level: thinkingLevel,
+              metadata: Object.keys(metadataObj).length ? metadataObj : undefined,
             },
           ]);
+          activeLeafIdRef.current = aId;
           setActiveLeafId(aId);
           return accumulated;
         }
 
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok || !d?.content) {
-          const statusLabel = d?.status ? String(d.status) : "MODEL_NOT_CONFIGURED";
-          const fallbackMsg =
-            "[" + statusLabel + "] Model '" + modelSlug + "' is not configured or unavailable.";
-          setError(d?.detail || fallbackMsg);
-          setLastFailedRequest({
-            content: text,
-            modelSlug,
-            thinkingLevel,
-            attachments,
-            webSearch,
-            responseLength,
-          });
-          return null;
-        }
-
-        const reply = String(d.content);
-        const reasoningReply =
-          typeof d?.reasoning_content === "string" && d.reasoning_content.trim()
-            ? d.reasoning_content
-            : undefined;
-        const aId = makeId("assistant");
-        setMessageTree((p) => [
-          ...p,
-          {
-            id: aId,
-            conversation_id: activeConversationId,
-            parent_message_id: uId,
-            role: "assistant",
-            content: reply,
-            reasoning_content: reasoningReply,
-            continuation_count: d?.metrics?.continuation_count || undefined,
-            finish_reason: d?.metrics?.finish_reason || "stop",
-            token_count: d?.metrics?.completion_tokens || estimateTokens(reply),
-            latency_ms: Date.now() - t0,
-            created_at: new Date().toISOString(),
-            model_id: modelSlug,
-            thinking_level: thinkingLevel,
-            metadata: d?.metadata || undefined,
-          },
-        ]);
-        setActiveLeafId(aId);
-        return reply;
+        setError(
+          lastStreamError ||
+            "AI_SERVICE_UNAVAILABLE — Unable to reach LUMO inference endpoint."
+        );
+        setLastFailedRequest({
+          content: text,
+          modelSlug,
+          thinkingLevel,
+          attachments,
+          webSearch,
+          responseLength,
+        });
+        return null;
       } catch (e) {
-        if ((e as Error)?.name !== "AbortError") {
-          setError("AI_SERVICE_UNAVAILABLE — Unable to reach LUMO inference endpoint.");
+        if ((e as Error)?.name !== "AbortError" && !stoppedByUserRef.current) {
+          if (accumulated.trim().length > 0) {
+            const aId = makeId("assistant");
+            setMessageTree((p) => [
+              ...p,
+              {
+                id: aId,
+                conversation_id: activeConversationIdRef.current,
+                parent_message_id: uId,
+                role: "assistant",
+                content: accumulated,
+                reasoning_content: accumulatedReasoning || undefined,
+                continuation_count: continuationCount || undefined,
+                finish_reason: "truncated",
+                token_count: finalTokenCount || estimateTokens(accumulated),
+                latency_ms: Date.now() - t0,
+                created_at: new Date().toISOString(),
+                model_id: modelSlug,
+                thinking_level: thinkingLevel,
+                metadata: { partial_recovery: true },
+              },
+            ]);
+            activeLeafIdRef.current = aId;
+            setActiveLeafId(aId);
+            return accumulated;
+          }
+
+          setError(
+            lastStreamError ||
+              "AI_SERVICE_UNAVAILABLE — Unable to reach LUMO inference endpoint."
+          );
           setLastFailedRequest({
             content: text,
             modelSlug,
@@ -545,6 +812,9 @@ export function useLumoChat({
         return null;
       } finally {
         activeRequestIdRef.current = null;
+        activeUserNodeIdRef.current = null;
+        streamingContentRef.current = "";
+        streamingReasoningRef.current = "";
         setIsStreaming(false);
         setStreamingContent("");
         setStreamingReasoning("");
@@ -552,14 +822,7 @@ export function useLumoChat({
         setProcessingStage("");
       }
     },
-    [
-      activeConversationId,
-      activeLeafId,
-      activeProjectId,
-      onTitleUpdated,
-      projects,
-      resolveActiveBranch,
-    ]
+    [activeProjectId, onTitleUpdated, projects, resolveActiveBranch]
   );
 
   const regenerateLastResponse = useCallback(
@@ -646,6 +909,7 @@ export function useLumoChat({
   );
 
   const stopGeneration = useCallback(() => {
+    stoppedByUserRef.current = true;
     const reqId = activeRequestIdRef.current;
     abortRef.current?.abort();
     if (reqId) {
@@ -654,29 +918,39 @@ export function useLumoChat({
       }).catch(() => {});
       activeRequestIdRef.current = null;
     }
-    if (streamingContent.trim()) {
+
+    const partialText = streamingContentRef.current;
+    const partialReasoning = streamingReasoningRef.current;
+    const parentId = activeUserNodeIdRef.current || activeLeafIdRef.current;
+
+    if (partialText.trim()) {
       const aId = makeId("assistant-partial");
       setMessageTree((p) => [
         ...p,
         {
           id: aId,
-          conversation_id: activeConversationId,
-          parent_message_id: activeLeafId,
+          conversation_id: activeConversationIdRef.current,
+          parent_message_id: parentId,
           role: "assistant",
-          content: streamingContent + "\n\n*(Generation stopped by user)*",
-          reasoning_content: streamingReasoning || undefined,
+          content: partialText + "\n\n*(Generation stopped by user)*",
+          reasoning_content: partialReasoning || undefined,
           finish_reason: "cancelled",
-          token_count: estimateTokens(streamingContent),
+          token_count: estimateTokens(partialText),
           created_at: new Date().toISOString(),
         },
       ]);
+      activeLeafIdRef.current = aId;
       setActiveLeafId(aId);
     }
+
+    streamingContentRef.current = "";
+    streamingReasoningRef.current = "";
+    activeUserNodeIdRef.current = null;
     setIsStreaming(false);
     setStreamingContent("");
     setStreamingReasoning("");
     setContinuationPart(null);
-  }, [streamingContent, streamingReasoning, activeConversationId, activeLeafId]);
+  }, []);
 
   const createNewConversation = useCallback(
     (projectId: string | null = activeProjectId) => {
@@ -696,6 +970,8 @@ export function useLumoChat({
         setTimeout(() => safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, next), 0);
         return next;
       });
+      activeConversationIdRef.current = newId;
+      activeLeafIdRef.current = null;
       setActiveConversationId(newId);
       setActiveProjectId(projectId);
       setMessageTree([]);
@@ -710,6 +986,8 @@ export function useLumoChat({
     (convId: string) => {
       const target = conversations.find((c) => c.id === convId);
       if (!target) return;
+      activeConversationIdRef.current = target.id;
+      activeLeafIdRef.current = target.activeLeafId;
       setActiveConversationId(target.id);
       setActiveProjectId(target.projectId);
       setMessageTree(target.messages);
@@ -847,11 +1125,11 @@ export function useLumoChat({
       const nowIso = new Date().toISOString();
       const uid = makeId("user");
       const aid = makeId("asst");
-      const parentId = activeLeafId || null;
+      const parentId = activeLeafIdRef.current || null;
 
       const uNode: ChatMessageNode = {
         id: uid,
-        conversation_id: activeConversationId,
+        conversation_id: activeConversationIdRef.current,
         parent_message_id: parentId,
         role: "user",
         content: userText,
@@ -861,7 +1139,7 @@ export function useLumoChat({
       };
       const aNode: ChatMessageNode = {
         id: aid,
-        conversation_id: activeConversationId,
+        conversation_id: activeConversationIdRef.current,
         parent_message_id: uid,
         role: "assistant",
         content: assistantText,
@@ -874,7 +1152,7 @@ export function useLumoChat({
         const nextTree = [...prev, uNode, aNode];
         setConversations((convs) => {
           const updated = convs.map((c) =>
-            c.id === activeConversationId
+            c.id === activeConversationIdRef.current
               ? {
                   ...c,
                   title: c.messages.length === 0 ? userText.slice(0, 42) : c.title,
@@ -888,9 +1166,10 @@ export function useLumoChat({
         });
         return nextTree;
       });
+      activeLeafIdRef.current = aid;
       setActiveLeafId(aid);
     },
-    [activeConversationId, activeLeafId]
+    []
   );
 
   return {
@@ -899,7 +1178,7 @@ export function useLumoChat({
     messageTree,
     setMessageTree,
     injectChatExchange,
-    setActiveLeafId,
+    setActiveLeafId: selectBranchNode,
     streamingContent,
     streamingReasoning,
     continuationPart,
@@ -922,7 +1201,7 @@ export function useLumoChat({
     conversations,
     activeProjectId,
     setActiveProjectId,
-savedPrompts,
+    savedPrompts,
     savedResponses,
     createNewConversation,
     selectConversation,

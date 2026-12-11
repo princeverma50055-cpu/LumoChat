@@ -13,13 +13,14 @@ OFFICIAL_LUMO_MODEL_IDS: Tuple[str, ...] = (
     "lumo-argon-ultra",
 )
 
-NVIDIA_DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
+NVIDIA_DEFAULT_BASE_URL = "[https://integrate.api.nvidia.com/v1](https://integrate.api.nvidia.com/v1)"
 NVIDIA_DEFAULT_MODEL_ID = "nvidia/nemotron-3-ultra-550b-a55b"
 
 SHARED_DISCLOSURE = (
     "All four official LUMO tiers share NVIDIA Nemotron 3 Ultra 550B "
     "(nvidia/nemotron-3-ultra-550b-a55b) via NVIDIA OpenAI-compatible API, "
-    "with distinct tier-level token budgets, thinking depth, and continuation policies."
+    "with multimodal vision routing and distinct tier-level token budgets, "
+    "thinking depth, and seamless continuation policies."
 )
 
 FORBIDDEN_EXTERNAL_HOSTS = frozenset({
@@ -116,11 +117,11 @@ class AIModelConfig:
 
     def resolve_max_tokens(self, requested_max_tokens: Optional[int] = None) -> Optional[int]:
         """
-        Enforces exact 4-tier LUMO output policy:
-          - LUMO Lite: 512 tokens
-          - LUMO Pro: 4,096 tokens
-          - LUMO Pro Ultra: 16,384 tokens
-          - LUMO Argon Ultra: No artificial LUMO tier cap (uses NVIDIA provider max or explicit override)
+        Enforces aligned 4-tier LUMO output policy:
+          - LUMO Lite: up to 4,096 tokens per turn (+ continuation)
+          - LUMO Pro: up to 16,384 tokens per turn (+ continuation)
+          - LUMO Pro Ultra: up to 32,768 tokens per turn (+ continuation)
+          - LUMO Argon Ultra: No artificial LUMO tier cap (provider max + up to 12 continuations)
         """
         if self.enforce_tier_output_cap:
             if requested_max_tokens is not None and requested_max_tokens > 0:
@@ -219,11 +220,6 @@ class ModelRegistry:
         nvidia_url = os.getenv("NVIDIA_API_BASE_URL", NVIDIA_DEFAULT_BASE_URL).strip() or NVIDIA_DEFAULT_BASE_URL
         nvidia_model = os.getenv("NVIDIA_MODEL_ID", NVIDIA_DEFAULT_MODEL_ID).strip() or NVIDIA_DEFAULT_MODEL_ID
 
-        llama_url = (
-            os.getenv("LUMO_LLAMA_CPP_URL")
-            or os.getenv("LUMO_INFERENCE_URL")
-            or "http://localhost:8080/v1"
-        )
         vllm_url = (
             os.getenv("LUMO_VLLM_URL")
             or os.getenv("LUMO_INFERENCE_URL")
@@ -238,13 +234,13 @@ class ModelRegistry:
                 provider_type="nvidia_nim",
                 base_url=nvidia_url,
                 context_window=131072,
-                supports_vision=False,
+                supports_vision=True,
                 supports_tools=True,
                 is_default=False,
                 power_tier=1,
                 max_output_tokens=4096,
                 enforce_tier_output_cap=True,
-                target_lines=60,
+                target_lines=250,
                 allowed_thinking_modes=["fast", "standard"],
                 default_thinking_mode="fast",
                 default_temperature=1.0,
@@ -253,14 +249,14 @@ class ModelRegistry:
                 upstream_model_id=nvidia_model,
                 checkpoint_mapping=nvidia_model,
                 model_version="3.0-lite",
-                supported_tasks=["greetings", "quick-qa", "basic-coding", "concise-help"],
-                hardware_requirements="NVIDIA NIM API (Shared Nemotron 3 Ultra 550B)",
-                usage_limits="Max 512 output tokens (~60 lines of code target)",
+                supported_tasks=["greetings", "quick-qa", "basic-coding", "vision", "concise-help"],
+                hardware_requirements="NVIDIA NIM API (Shared Nemotron 3 Ultra 550B + Vision)",
+                usage_limits="Up to 4,096 output tokens per turn with auto-continuation",
                 unlimited_product_mode=False,
                 supports_chunk_continuation=True,
                 is_official_profile=True,
-                badge="Fast • 512 tok",
-                description="Fast, concise responses for everyday questions and basic coding (max 512 tokens).",
+                badge="Fast • 4K tok",
+                description="Fast, concise responses for everyday questions, voice talk, and quick coding (up to 4K tokens).",
             ),
             "lumo-pro": AIModelConfig(
                 slug="lumo-pro",
@@ -268,13 +264,13 @@ class ModelRegistry:
                 provider_type="nvidia_nim",
                 base_url=nvidia_url,
                 context_window=131072,
-                supports_vision=False,
+                supports_vision=True,
                 supports_tools=True,
                 is_default=False,
                 power_tier=2,
                 max_output_tokens=16384,
                 enforce_tier_output_cap=True,
-                target_lines=1500,
+                target_lines=2000,
                 allowed_thinking_modes=["fast", "balanced", "standard", "deep", "high"],
                 default_thinking_mode="standard",
                 default_temperature=1.0,
@@ -283,14 +279,14 @@ class ModelRegistry:
                 upstream_model_id=nvidia_model,
                 checkpoint_mapping=nvidia_model,
                 model_version="3.0-pro",
-                supported_tasks=["chat", "coding", "debugging", "technical-analysis", "reasoning"],
-                hardware_requirements="NVIDIA NIM API (Shared Nemotron 3 Ultra 550B)",
-                usage_limits="Max 4,096 output tokens (~1,500 lines of code target)",
+                supported_tasks=["chat", "coding", "debugging", "vision", "technical-analysis", "reasoning"],
+                hardware_requirements="NVIDIA NIM API (Shared Nemotron 3 Ultra 550B + Vision)",
+                usage_limits="Up to 16,384 output tokens per turn with seamless continuation",
                 unlimited_product_mode=False,
                 supports_chunk_continuation=True,
                 is_official_profile=True,
-                badge="Recommended • 4K tok",
-                description="Advanced coding, debugging, explanations, and longer reasoning (max 4,096 tokens).",
+                badge="Recommended • 16K tok",
+                description="Advanced coding, debugging, vision analysis, and full-length answers (up to 16K tokens).",
             ),
             "lumo-pro-ultra": AIModelConfig(
                 slug="lumo-pro-ultra",
@@ -298,7 +294,7 @@ class ModelRegistry:
                 provider_type="nvidia_nim",
                 base_url=nvidia_url,
                 context_window=131072,
-                supports_vision=False,
+                supports_vision=True,
                 supports_tools=True,
                 is_default=False,
                 power_tier=3,
@@ -313,14 +309,14 @@ class ModelRegistry:
                 upstream_model_id=nvidia_model,
                 checkpoint_mapping=nvidia_model,
                 model_version="3.0-pro-ultra",
-                supported_tasks=["deep-reasoning", "architecture", "advanced-coding", "large-code-generation"],
-                hardware_requirements="NVIDIA NIM API (Shared Nemotron 3 Ultra 550B)",
-                usage_limits="Max 16,384 output tokens (~5,000 lines of code target)",
+                supported_tasks=["deep-reasoning", "architecture", "advanced-coding", "vision", "large-code-generation"],
+                hardware_requirements="NVIDIA NIM API (Shared Nemotron 3 Ultra 550B + Vision)",
+                usage_limits="Up to 32,768 output tokens per turn with multi-part continuation",
                 unlimited_product_mode=False,
                 supports_chunk_continuation=True,
                 is_official_profile=True,
-                badge="Deep • 16K tok",
-                description="Complex programming, multi-step reasoning, and large code generation (max 16,384 tokens).",
+                badge="Deep • 32K tok",
+                description="Complex programming, deep reasoning, and large multi-file generation (up to 32K tokens).",
             ),
             "lumo-argon-ultra": AIModelConfig(
                 slug="lumo-argon-ultra",
@@ -328,7 +324,7 @@ class ModelRegistry:
                 provider_type="nvidia_nim",
                 base_url=nvidia_url,
                 context_window=131072,
-                supports_vision=False,
+                supports_vision=True,
                 supports_tools=True,
                 is_default=False,
                 power_tier=4,
@@ -343,9 +339,9 @@ class ModelRegistry:
                 upstream_model_id=nvidia_model,
                 checkpoint_mapping=nvidia_model,
                 model_version="3.0-argon-ultra",
-                supported_tasks=["multi-stage-projects", "long-form-generation", "controlled-continuation", "deep-reasoning"],
+                supported_tasks=["multi-stage-projects", "long-form-generation", "controlled-continuation", "vision", "deep-reasoning"],
                 hardware_requirements="NVIDIA NIM API (Shared Nemotron 3 Ultra 550B + Continuation)",
-                usage_limits="Provider maximum output capacity + controlled continuation (no artificial LUMO cap)",
+                usage_limits="Provider maximum output capacity + up to 12 seamless continuations",
                 unlimited_product_mode=True,
                 supports_chunk_continuation=True,
                 is_official_profile=True,

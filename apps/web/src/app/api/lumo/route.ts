@@ -11,6 +11,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const MAX_ATTACHMENTS_PER_REQUEST = 5;
 const MAX_PROMPT_CHARS = 32000;
@@ -338,13 +339,46 @@ export async function POST(req: NextRequest) {
   };
 
   if (isImageGen) {
+    const coreBackendForImg = resolveCoreBackendUrl();
+    if (coreBackendForImg) {
+      try {
+        const imgRes = await fetch(coreBackendForImg + "/api/v1/chat-pipeline/image", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: effectivePrompt }),
+          signal: req.signal,
+        });
+        const imgData = await imgRes.json().catch(() => null);
+        if (imgRes.ok && imgData?.markdown) {
+          const latencyMs = Date.now() - startTime;
+          return NextResponse.json(
+            {
+              content: imgData.markdown,
+              model: slug,
+              thinking: resolvedThink,
+              response_length: responseLength,
+              intent: "image_generation",
+              status: "READY",
+              metadata: {
+                request_id: requestId,
+                latency_ms: latencyMs,
+                inference: imgData.provider || "nvidia-nim-flux",
+              },
+            },
+            { headers: { ...baseHeaders, "X-Lumo-Latency-Ms": String(latencyMs) } }
+          );
+        }
+      } catch {
+        // Fallback to self-hosted image server check below
+      }
+    }
     const imgUrl = resolveSelfHostedImageUrl();
     if (!imgUrl) {
       return NextResponse.json(
         {
           status: "IMAGE_MODEL_NOT_CONFIGURED",
           detail:
-            "IMAGE_MODEL_NOT_CONFIGURED — Set LUMO_IMAGE_GEN_URL to a self-hosted image server.",
+            "IMAGE_MODEL_NOT_CONFIGURED — Backend image generator unavailable.",
           request_id: requestId,
         },
         { status: 503, headers: baseHeaders }
@@ -417,12 +451,28 @@ export async function POST(req: NextRequest) {
         };
 
     try {
-      const upstream = await fetch(coreBackend + targetPath, {
-        method: "POST",
-        headers: forwardHeaders,
-        body: JSON.stringify(upstreamPayload),
-        signal: req.signal,
-      });
+      let upstream: Response | null = null;
+      let lastFetchErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          upstream = await fetch(coreBackend + targetPath, {
+            method: "POST",
+            headers: forwardHeaders,
+            body: JSON.stringify(upstreamPayload),
+            signal: req.signal,
+          });
+          if (upstream.status !== 502 && upstream.status !== 503 && upstream.status !== 504) {
+            break;
+          }
+        } catch (fetchErr) {
+          lastFetchErr = fetchErr;
+          if (req.signal?.aborted) throw fetchErr;
+        }
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 2200));
+        }
+      }
+      if (!upstream) throw lastFetchErr || new Error("Core backend did not respond");
 
       const upstreamReqId = upstream.headers.get("x-lumo-request-id") || requestId;
 

@@ -30,16 +30,16 @@ def test_four_official_tiers_share_nemotron_with_exact_token_policies(
         assert m.default_top_p == 0.95
         assert m.enable_thinking is True
 
-    assert lite.resolve_max_tokens() == 512
-    assert lite.resolve_max_tokens(4096) == 512
+    assert lite.resolve_max_tokens() == 4096
+    assert lite.resolve_max_tokens(8192) == 4096
     assert lite.target_lines == 60
 
-    assert pro.resolve_max_tokens() == 4096
-    assert pro.resolve_max_tokens(16384) == 4096
+    assert pro.resolve_max_tokens() == 16384
+    assert pro.resolve_max_tokens(32768) == 16384
     assert pro.target_lines == 1500
 
-    assert pro_ultra.resolve_max_tokens() == 16384
-    assert pro_ultra.resolve_max_tokens(32768) == 16384
+    assert pro_ultra.resolve_max_tokens() == 32768
+    assert pro_ultra.resolve_max_tokens(32768) == 32768
     assert pro_ultra.target_lines == 5000
 
     assert argon.enforce_tier_output_cap is False

@@ -766,7 +766,7 @@ class SmartHybridRouterEngine:
 
             model = model_registry.get_model(candidate_slug)
             payload = {
-                "model": model.slug,
+                "model": model.resolve_upstream_model(),
                 "messages": [
                     {
                         "role": "system",
@@ -788,7 +788,7 @@ class SmartHybridRouterEngine:
             t_attempt = time.perf_counter()
 
             try:
-                async with http_client.stream("POST", endpoint_url, json=payload, timeout=150.0) as resp:
+                async with http_client.stream("POST", endpoint_url, json=payload, timeout=150.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)) as resp:
                     if resp.status_code >= 400:
                         raise InferenceConfigurationError(
                             LumoErrorCode.AI_SERVICE_UNAVAILABLE,

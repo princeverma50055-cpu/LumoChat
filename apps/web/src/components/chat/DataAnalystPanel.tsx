@@ -859,6 +859,8 @@ export const DataAnalystPanel: React.FC<DataAnalystPanelProps> = ({
           )}
         </>
       )}
+    
+      {aiAnswer && (<button type="button" onClick={() => window.dispatchEvent(new CustomEvent("lumo:chat-result", { detail: { userText: "Data Analyst Report", assistantText: `### Data Analyst Report\n\n${aiAnswer}`, toast: "Data Analyst Report sent to chat" } }))} style={{ marginTop: 10, padding: "8px 14px", borderRadius: 10, border: "1px solid var(--lumo-primary)", background: "var(--lumo-primary)", color: "#fff", fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>Send to Main Chat →</button>)}
     </div>
   );
 };

@@ -280,7 +280,7 @@ class AIOrchestrator:
                             "event": "reasoning",
                             "data": {
                                 "delta": payload_val,
-                                "model": model.slug,
+                                "model": model.resolve_upstream_model(),
                                 "request_id": req_id,
                                 "part": part_idx + 1,
                             },
@@ -293,7 +293,7 @@ class AIOrchestrator:
                             "event": "token",
                             "data": {
                                 "delta": payload_val,
-                                "model": model.slug,
+                                "model": model.resolve_upstream_model(),
                                 "request_id": req_id,
                                 "part": part_idx + 1,
                             },
@@ -319,7 +319,7 @@ class AIOrchestrator:
                                     "event": "token",
                                     "data": {
                                         "delta": clean_cont,
-                                        "model": model.slug,
+                                        "model": model.resolve_upstream_model(),
                                         "request_id": req_id,
                                         "part": part_idx + 1,
                                     },
@@ -345,7 +345,7 @@ class AIOrchestrator:
                     "event": "continuation",
                     "data": {
                         "request_id": req_id,
-                        "model": model.slug,
+                        "model": model.resolve_upstream_model(),
                         "part": part_idx + 1,
                         "max_parts": cont_ctrl.max_continuations + 1,
                         "reason": "length_truncated",
@@ -375,7 +375,7 @@ class AIOrchestrator:
                     reasoning_parts.append(payload_val)
                     yield {
                         "event": "reasoning",
-                        "data": {"delta": payload_val, "model": model.slug, "request_id": req_id, "part": 1},
+                        "data": {"delta": payload_val, "model": model.resolve_upstream_model(), "request_id": req_id, "part": 1},
                     }
                 elif kind == "token":
                     if t1 is None:
@@ -383,7 +383,7 @@ class AIOrchestrator:
                     content_parts.append(payload_val)
                     yield {
                         "event": "token",
-                        "data": {"delta": payload_val, "model": model.slug, "request_id": req_id, "part": 1},
+                        "data": {"delta": payload_val, "model": model.resolve_upstream_model(), "request_id": req_id, "part": 1},
                     }
                 elif kind == "part_done":
                     _, part_finish, part_usage, part_upstream = payload_val

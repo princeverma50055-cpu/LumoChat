@@ -188,7 +188,7 @@ class BackgroundAgentScheduler:
         http_client = ai_client._get_async_http()
 
         payload = {
-            "model": model.slug,
+            "model": model.resolve_upstream_model(),
             "messages": [
                 {
                     "role": "system",
@@ -203,7 +203,7 @@ class BackgroundAgentScheduler:
             "max_tokens": min(2048, model.max_output_tokens),
             "stream": False,
         }
-        resp = await http_client.post(url, json=payload, timeout=120.0)
+        resp = await http_client.post(url, json=payload, timeout=120.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True))
         if resp.status_code >= 400:
             raise RuntimeError(f"Inference server returned HTTP {resp.status_code}")
         raw = str(((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content") or "")

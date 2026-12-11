@@ -834,7 +834,7 @@ class DataAnalystEngine:
         url = ai_client._resolve_chat_completions_url(backend)
         http_client = ai_client._get_async_http()
         payload = {
-            "model": model.slug,
+            "model": model.resolve_upstream_model(),
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -846,7 +846,7 @@ class DataAnalystEngine:
 
         think_filter = ThinkTagStreamFilter()
         try:
-            async with http_client.stream("POST", url, json=payload, timeout=150.0) as resp:
+            async with http_client.stream("POST", url, json=payload, timeout=150.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)) as resp:
                 if resp.status_code >= 400:
                     raise InferenceConfigurationError(
                         LumoErrorCode.AI_SERVICE_UNAVAILABLE,

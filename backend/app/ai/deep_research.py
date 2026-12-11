@@ -210,7 +210,7 @@ class DeepResearchEngine:
             model = model_registry.get_model(model_slug)
 
             payload = {
-                "model": model.slug,
+                "model": model.resolve_upstream_model(),
                 "messages": [
                     {
                         "role": "system",
@@ -229,7 +229,7 @@ class DeepResearchEngine:
                 "max_tokens": 350,
                 "stream": False,
             }
-            resp = await http_client.post(url, json=payload, timeout=15.0)
+            resp = await http_client.post(url, json=payload, timeout=15.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True))
             if resp.status_code >= 400:
                 return fallback
 
@@ -559,7 +559,7 @@ class DeepResearchEngine:
         url = ai_client._resolve_chat_completions_url(backend)
         http_client = ai_client._get_async_http()
         payload = {
-            "model": model.slug,
+            "model": model.resolve_upstream_model(),
             "messages": messages,
             "temperature": 0.35,
             "max_tokens": min(6144, model.max_output_tokens),
@@ -568,7 +568,7 @@ class DeepResearchEngine:
 
         think_filter = ThinkTagStreamFilter()
         try:
-            async with http_client.stream("POST", url, json=payload, timeout=180.0) as resp:
+            async with http_client.stream("POST", url, json=payload, timeout=180.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)) as resp:
                 if resp.status_code >= 400:
                     raise InferenceConfigurationError(
                         LumoErrorCode.AI_SERVICE_UNAVAILABLE,

@@ -354,7 +354,7 @@ class RealTimeVoiceEngine:
         url = ai_client._resolve_chat_completions_url(backend)
         http_client = ai_client._get_async_http()
         payload = {
-            "model": model.slug,
+            "model": model.resolve_upstream_model(),
             "messages": messages,
             "temperature": 0.55,
             "max_tokens": min(1024, model.max_output_tokens),
@@ -367,7 +367,7 @@ class RealTimeVoiceEngine:
         chunk_index = 0
 
         try:
-            async with http_client.stream("POST", url, json=payload, timeout=120.0) as resp:
+            async with http_client.stream("POST", url, json=payload, timeout=120.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)) as resp:
                 if resp.status_code >= 400:
                     raise InferenceConfigurationError(
                         LumoErrorCode.AI_SERVICE_UNAVAILABLE,

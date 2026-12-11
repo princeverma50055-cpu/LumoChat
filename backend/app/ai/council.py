@@ -170,7 +170,7 @@ class MultiAgentCouncilEngine:
             "max_tokens": max_tokens,
             "stream": False,
         }
-        resp = await http_client.post(url, json=payload, timeout=120.0)
+        resp = await http_client.post(url, json=payload, timeout=120.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True))
         if resp.status_code >= 400:
             raise InferenceConfigurationError(
                 LumoErrorCode.AI_SERVICE_UNAVAILABLE,
@@ -332,7 +332,7 @@ class MultiAgentCouncilEngine:
         url = ai_client._resolve_chat_completions_url(backend)
         http_client = ai_client._get_async_http()
         payload = {
-            "model": model.slug,
+            "model": model.resolve_upstream_model(),
             "messages": [
                 {"role": "system", "content": chair_system},
                 {"role": "user", "content": chair_user},
@@ -344,7 +344,7 @@ class MultiAgentCouncilEngine:
 
         think_filter = ThinkTagStreamFilter()
         try:
-            async with http_client.stream("POST", url, json=payload, timeout=180.0) as resp:
+            async with http_client.stream("POST", url, json=payload, timeout=180.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)) as resp:
                 if resp.status_code >= 400:
                     raise InferenceConfigurationError(
                         LumoErrorCode.AI_SERVICE_UNAVAILABLE,

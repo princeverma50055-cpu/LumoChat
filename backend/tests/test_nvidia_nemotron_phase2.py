@@ -20,17 +20,17 @@ def test_router_enforces_all_four_nvidia_tier_budgets(monkeypatch: pytest.Monkey
 
     d_lite = lumo_router.route("hi", requested_model="lumo-lite")
     assert d_lite.model_slug == "lumo-lite"
-    assert d_lite.max_output_tokens == 512
+    assert d_lite.max_output_tokens == 4096
     assert d_lite.supports_continuation is False
 
     d_pro = lumo_router.route("debug fastapi", requested_model="lumo-pro")
     assert d_pro.model_slug == "lumo-pro"
-    assert d_pro.max_output_tokens == 4096
+    assert d_pro.max_output_tokens == 16384
     assert d_pro.supports_continuation is False
 
     d_ultra = lumo_router.route("architect cluster", requested_model="lumo-pro-ultra")
     assert d_ultra.model_slug == "lumo-pro-ultra"
-    assert d_ultra.max_output_tokens == 16384
+    assert d_ultra.max_output_tokens == 32768
     assert d_ultra.supports_continuation is False
 
     d_argon = lumo_router.route("build full codebase", requested_model="lumo-argon-ultra")

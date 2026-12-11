@@ -663,6 +663,8 @@ export const RepoAnalyzerPanel: React.FC<RepoAnalyzerPanelProps> = ({
           {React.createElement(Markdown, { content: aiReport, isStreaming: isScanning, onToast })}
         </div>
       )}
+    
+      {aiReport && (<button type="button" onClick={() => window.dispatchEvent(new CustomEvent("lumo:chat-result", { detail: { userText: "GitHub Repo Analysis", assistantText: `### GitHub Repo Analysis\n\n${aiReport}`, toast: "GitHub Repo Analysis sent to chat" } }))} style={{ marginTop: 10, padding: "8px 14px", borderRadius: 10, border: "1px solid var(--lumo-primary)", background: "var(--lumo-primary)", color: "#fff", fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>Send to Main Chat →</button>)}
     </div>
   );
 };

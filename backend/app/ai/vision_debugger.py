@@ -303,7 +303,7 @@ class VisionScreenshotDebugger:
 
         clean_mode: VisionDebugMode = mode if mode in VALID_VISION_MODES else "error_fix"
         model = model_registry.get_model(model_slug)
-        target_model_name = self.vision_model_override or model.slug
+        target_model_name = self.vision_model_override or (os.getenv("NVIDIA_VISION_MODEL_ID", "meta/llama-3.2-90b-vision-instruct") if ai_client._nvidia_enabled() else model.resolve_upstream_model())
 
         mode_directive = {
             "error_fix": (
@@ -376,7 +376,7 @@ class VisionScreenshotDebugger:
 
         think_filter = ThinkTagStreamFilter()
         try:
-            async with http_client.stream("POST", endpoint_url, json=payload, timeout=180.0) as resp:
+            async with http_client.stream("POST", endpoint_url, json=payload, timeout=180.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)) as resp:
                 if resp.status_code >= 400:
                     raise InferenceConfigurationError(
                         LumoErrorCode.AI_SERVICE_UNAVAILABLE,

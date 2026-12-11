@@ -84,7 +84,7 @@ class ToolCallingAgentLoop:
                 break
 
             payload: Dict[str, Any] = {
-                "model": model.slug,
+                "model": model.resolve_upstream_model(),
                 "messages": messages,
                 "tools": schemas,
                 "tool_choice": "auto",
@@ -94,7 +94,7 @@ class ToolCallingAgentLoop:
             }
 
             try:
-                resp = await http_client.post(url, json=payload)
+                resp = await http_client.post(url, json=payload, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True))
                 if resp.status_code >= 400:
                     raise InferenceConfigurationError(
                         LumoErrorCode.AI_SERVICE_UNAVAILABLE,

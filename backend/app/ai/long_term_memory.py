@@ -291,7 +291,7 @@ class LongTermMemoryEngine:
                 url = ai_client._resolve_chat_completions_url(backend)
                 http_client = ai_client._get_async_http()
                 payload = {
-                    "model": model.slug,
+                    "model": model.resolve_upstream_model(),
                     "messages": [
                         {
                             "role": "system",
@@ -307,7 +307,7 @@ class LongTermMemoryEngine:
                     "max_tokens": 500,
                     "stream": False,
                 }
-                resp = await http_client.post(url, json=payload, timeout=20.0)
+                resp = await http_client.post(url, json=payload, timeout=20.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True))
                 if resp.status_code < 400:
                     raw = str(
                         ((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content")

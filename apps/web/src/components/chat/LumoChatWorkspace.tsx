@@ -1192,6 +1192,7 @@ export const LumoChatWorkspace: React.FC<{
     lastFailedRequest,
     submittedFeedbackIds,
     sendMessage,
+    injectChatExchange,
     regenerateLastResponse,
     continueGeneration,
     retryLastFailed,
@@ -1326,6 +1327,25 @@ export const LumoChatWorkspace: React.FC<{
     }
   };
 
+
+  // Unified Chat-First Bridge: any Studio panel action posts directly into main chat & closes modal
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onStudioResult = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail;
+      if (!detail?.assistantText) return;
+      injectChatExchange(
+        String(detail.userText || "Studio Operation"),
+        String(detail.assistantText),
+        String(detail.modelLabel || modelSlug)
+      );
+      setActiveStudioTool(null);
+      if (detail.toast) showToast(String(detail.toast));
+    };
+    window.addEventListener("lumo:chat-result", onStudioResult as EventListener);
+    return () => window.removeEventListener("lumo:chat-result", onStudioResult as EventListener);
+  }, [injectChatExchange, modelSlug, showToast]);
+
   /* ---------------- SPEAK TEXT ALOUD (TTS) ---------------- */
   const speakText = useCallback(
     (text: string, msgId?: string, onDone?: () => void) => {
@@ -1384,76 +1404,91 @@ export const LumoChatWorkspace: React.FC<{
     cleanupAudio();
     voiceTalkActiveRef.current = true;
     setVoiceOrbState("listening");
-    setVoiceTalkCaption("Listening… speak now");
+    setVoiceTalkCaption("Listening… speak clearly now");
 
+    // Unlock browser TTS inside user tap gesture so mobile Chrome speaks the reply reliably
     try {
-      if (navigator.mediaDevices?.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaStreamRef.current = stream;
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        const ctx = new AudioCtx();
-        audioCtxRef.current = ctx;
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 64;
-        ctx.createMediaStreamSource(stream).connect(analyser);
-        const arr = new Uint8Array(analyser.frequencyBinCount);
-        const tick = () => {
-          analyser.getByteFrequencyData(arr);
-          const bars: number[] = [];
-          for (let b = 0; b < 20; b++) {
-            bars.push(
-              Math.max(14, Math.min(100, Math.round(((arr[b % arr.length] || 0) / 255) * 100)))
-            );
-          }
-          setWaveformBars(bars);
-          rafRef.current = requestAnimationFrame(tick);
-        };
-        tick();
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        const unlock = new SpeechSynthesisUtterance("");
+        unlock.volume = 0;
+        window.speechSynthesis.speak(unlock);
       }
     } catch {
-      // Proceed with SpeechRecognition even if waveform fails
+      // Non-fatal
     }
+
+    // Synthetic animated waveform bars (avoids getUserMedia mic hardware lock on Android Chrome)
+    let waveTick = 0;
+    const animateWave = () => {
+      if (!voiceTalkActiveRef.current) return;
+      waveTick += 0.2;
+      const bars: number[] = [];
+      for (let b = 0; b < 20; b++) {
+        bars.push(Math.round(24 + Math.abs(Math.sin(waveTick + b * 0.45)) * 68));
+      }
+      setWaveformBars(bars);
+      rafRef.current = requestAnimationFrame(animateWave);
+    };
+    animateWave();
 
     const rec = new SpeechRec();
     rec.continuous = false;
     rec.interimResults = true;
     rec.lang = "en-IN";
     let finalSpoken = "";
+    let lastInterim = "";
+    let handledEnd = false;
 
     rec.onresult = (event: any) => {
       let interim = "";
       for (let i = 0; i < event.results.length; i++) {
-        const t = event.results[i][0].transcript;
+        const t = event.results[i][0]?.transcript || "";
         if (event.results[i].isFinal) finalSpoken += t + " ";
         else interim += t;
       }
+      if (interim.trim()) lastInterim = interim.trim();
       const display = (finalSpoken + interim).trim();
       if (display) setVoiceTalkCaption(`“${display}”`);
     };
 
-    rec.onerror = () => {
+    rec.onerror = (ev: any) => {
+      const errCode = String(ev?.error || "unknown");
       cleanupAudio();
+      if (errCode === "not-allowed" || errCode === "service-not-allowed") {
+        setVoiceOrbState("error");
+        setVoiceTalkCaption("Microphone permission denied. Allow mic in browser settings.");
+        voiceTalkActiveRef.current = false;
+        return;
+      }
       setVoiceOrbState("idle");
-      setVoiceTalkCaption("Tap the orb to speak again");
+      setVoiceTalkCaption(
+        errCode === "no-speech"
+          ? "No speech detected — tap the orb and speak clearly"
+          : "Mic paused — tap the orb to speak again"
+      );
     };
 
     rec.onend = async () => {
+      if (handledEnd) return;
+      handledEnd = true;
       cleanupAudio();
-      const spoken = finalSpoken.trim();
+      const spoken = (finalSpoken.trim() || lastInterim.trim());
       if (!spoken || !voiceTalkActiveRef.current) {
         setVoiceOrbState("idle");
         setVoiceTalkCaption("Tap the orb to speak");
         return;
       }
       setVoiceOrbState("processing");
-      setVoiceTalkCaption("LUMO is thinking…");
-      const reply = await sendMessage(spoken, modelSlug, think, [], webSearch, "short");
+      setVoiceTalkCaption(`You: “${spoken}” — LUMO is replying…`);
+      const reply = await sendMessage(spoken, "lumo-lite", "fast", [], webSearch, "short");
       if (reply && voiceTalkActiveRef.current) {
-        const shortCap = reply.replace(/[#*_\u0060]/g, "").slice(0, 140);
-        setVoiceTalkCaption(reply.length > 140 ? `${shortCap}…` : shortCap);
-        speakText(reply, undefined, () => {
+        const cleanReply = reply.replace(/[#*_\u0060]/g, "").trim();
+        setVoiceTalkCaption(cleanReply.length > 180 ? `${cleanReply.slice(0, 180)}…` : cleanReply);
+        speakText(cleanReply, undefined, () => {
           if (voiceTalkActiveRef.current) {
-            void startLiveVoiceTurn();
+            setTimeout(() => {
+              if (voiceTalkActiveRef.current) void startLiveVoiceTurn();
+            }, 350);
           }
         });
       } else {
@@ -1463,8 +1498,14 @@ export const LumoChatWorkspace: React.FC<{
     };
 
     recognitionRef.current = rec;
-    rec.start();
-  }, [cleanupAudio, modelSlug, sendMessage, speakText, stopSpeaking, think, webSearch]);
+    try {
+      rec.start();
+    } catch {
+      cleanupAudio();
+      setVoiceOrbState("idle");
+      setVoiceTalkCaption("Tap the orb to start speaking");
+    }
+  }, [cleanupAudio, sendMessage, speakText, stopSpeaking, webSearch]);
 
   const closeVoiceTalk = () => {
     voiceTalkActiveRef.current = false;
@@ -1751,6 +1792,47 @@ export const LumoChatWorkspace: React.FC<{
 
     setPipelinePhaseIdx(3);
     setLastPipelineBadge(badge);
+
+    /* IN-CHAT NATURAL SCHEDULER */
+    if (
+      promptToSend &&
+      /\b(schedule\s+karo|schedule\s+a\s+task|schedule\s+this|remind\s+me|har\s+roz\s+.*schedule|daily\s+reminder)\b/i.test(promptToSend)
+    ) {
+      try {
+        const minMatch = promptToSend.match(/(\d+)\s*(?:min|minute|minutes|m\b)/i);
+        const hrMatch = promptToSend.match(/(\d+)\s*(?:hr|hour|hours|ghante)/i);
+        const intervalMins = hrMatch ? Number(hrMatch[1]) * 60 : minMatch ? Number(minMatch[1]) : 60;
+        const sRes = await fetch("/api/lumo/scheduler", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "create",
+            name: promptToSend.slice(0, 48),
+            prompt: promptToSend,
+            interval_minutes: Math.max(5, Math.min(10080, intervalMins)),
+            mode: "chat",
+            model_slug: effectiveModel,
+          }),
+        });
+        const sData = await sRes.json().catch(() => ({}));
+        if (sRes.ok) {
+          const taskId = sData?.task?.id || sData?.id || "active";
+          injectChatExchange(
+            promptToSend,
+            `### Task Successfully Scheduled\n\nAapka task **LUMO Background Scheduler** mein save aur active kar diya gaya hai:\n\n` +
+            `- **Task:** ${promptToSend}\n` +
+            `- **Schedule Interval:** Every **${Math.max(5, Math.min(10080, intervalMins))} minutes**\n` +
+            `- **Model:** \`${effectiveModel}\`\n` +
+            `- **Task ID:** \`${taskId}\`\n\n` +
+            `Ab yeh task background mein automatically chalta rahega. Aap kabhi bhi **Studio → Scheduler** se isko edit, run, ya pause kar sakte hain.`,
+            effectiveModel
+          );
+          return;
+        }
+      } catch {
+        // Fallback to standard chat stream
+      }
+    }
 
     await sendMessage(
       promptToSend,

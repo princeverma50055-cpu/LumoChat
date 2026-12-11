@@ -57,6 +57,17 @@ export const DeepResearchPanel: React.FC<DeepResearchPanelProps> = ({
       abortRef.current = null;
     }
     setIsRunning(false);
+      if (typeof window !== "undefined") {
+        setTimeout(() => {
+          const el = document.querySelector("[data-lumo-research-report]");
+          const txt = el?.textContent?.trim();
+          if (txt && txt.length > 40) {
+            window.dispatchEvent(new CustomEvent("lumo:chat-result", {
+              detail: { userText: `Deep Research: ${query}`, assistantText: `### Deep Research Report\n\n${txt}`, toast: "Research posted to chat" }
+            }));
+          }
+        }, 120);
+      }
     pushStep("Research stopped by user");
   };
 

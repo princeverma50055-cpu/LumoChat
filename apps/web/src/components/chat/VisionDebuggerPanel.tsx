@@ -591,6 +591,8 @@ export const VisionDebuggerPanel: React.FC<VisionDebuggerPanelProps> = ({
           {React.createElement(Markdown, { content: report, isStreaming: isAnalyzing, onToast })}
         </div>
       )}
+    
+      {report && (<button type="button" onClick={() => window.dispatchEvent(new CustomEvent("lumo:chat-result", { detail: { userText: "Vision Debugger Analysis", assistantText: `### Vision Debugger Analysis\n\n${report}`, toast: "Vision Debugger Analysis sent to chat" } }))} style={{ marginTop: 10, padding: "8px 14px", borderRadius: 10, border: "1px solid var(--lumo-primary)", background: "var(--lumo-primary)", color: "#fff", fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>Send to Main Chat →</button>)}
     </div>
   );
 };

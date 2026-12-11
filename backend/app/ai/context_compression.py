@@ -230,7 +230,7 @@ class SmartContextCompressor:
             }.get(strategy, "Summarize the conversation concisely.")
 
             payload = {
-                "model": model.slug,
+                "model": model.resolve_upstream_model(),
                 "messages": [
                     {
                         "role": "system",
@@ -245,7 +245,7 @@ class SmartContextCompressor:
                 "max_tokens": 700 if strategy == "aggressive" else 1200,
                 "stream": False,
             }
-            resp = await http_client.post(url, json=payload, timeout=30.0)
+            resp = await http_client.post(url, json=payload, timeout=30.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True))
             if resp.status_code >= 400:
                 return None
             raw = str(

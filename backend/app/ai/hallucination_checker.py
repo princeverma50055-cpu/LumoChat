@@ -605,6 +605,52 @@ class HallucinationCheckerEngine:
             "event": "audit_summary",
             "data": {"audit_id": req_id, "summary": summary, "latency_ms": latency_ms},
         }
+        if auto_rewrite:
+            from app.ai.client import ai_client
+            from app.ai.registry import model_registry
+            from app.core.contracts import LumoErrorCode
+
+            if not ai_client.is_configured():
+                yield {
+                    "event": "error",
+                    "data": {
+                        "code": LumoErrorCode.MODEL_NOT_CONFIGURED.value,
+                        "error": (
+                            "MODEL_NOT_CONFIGURED — Claim verification finished offline, "
+                            "but AI auto-rewrite requires NVIDIA_API_KEY or LUMO_INFERENCE_BASE_URL."
+                        ),
+                        "audit_id": req_id,
+                    },
+                }
+                return
+
+            model = model_registry.get_model(model_slug)
+            rewrite_prompt = (
+                "Rewrite the following draft so every claim strictly aligns with the provided sources "
+                "and removes contradicted or unsupported statements.\n\n"
+                f"DRAFT:\n{response_text[:8000]}\n\n"
+                f"SOURCES:\n{chr(10).join(source_list)[:8000]}"
+            )
+            rewritten_chunks = []
+            async for evt in ai_client.stream_chat_events(
+                model_config=model,
+                messages=[
+                    {"role": "system", "content": "You are LUMO Fact-Check Rewriter. Output only the corrected grounded answer."},
+                    {"role": "user", "content": rewrite_prompt},
+                ],
+                temperature=0.2,
+                max_tokens=min(4096, model.max_output_tokens),
+                enable_thinking=False,
+                request_id=req_id,
+            ):
+                if evt.get("type") == "content" and evt.get("delta"):
+                    d = str(evt["delta"])
+                    rewritten_chunks.append(d)
+                    yield {"event": "rewrite_token", "data": {"delta": d, "audit_id": req_id}}
+            yield {
+                "event": "rewrite_complete",
+                "data": {"audit_id": req_id, "rewritten_text": "".join(rewritten_chunks).strip()},
+            }
         yield {
             "event": "done",
             "data": {"audit_id": req_id, "latency_ms": latency_ms},

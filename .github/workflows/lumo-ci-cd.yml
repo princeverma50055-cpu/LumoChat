@@ -1,13 +1,13 @@
 name: LUMO CI/CD Pipeline
-​on:
+on:
 push:
 branches: [main]
 pull_request:
 branches: [main]
-​concurrency:
+concurrency:
 group: lumo-ci-${{ github.ref }}
 cancel-in-progress: true
-​jobs:
+jobs:
 backend-test:
 name: Backend Lint, Security & Pytest
 runs-on: ubuntu-latest
@@ -25,28 +25,28 @@ options: >-
 --health-interval 10s
 --health-timeout 5s
 --health-retries 5
-​steps:
+steps:
 - uses: actions/checkout@v4
-​- name: Set up Python 3.12
+- name: Set up Python 3.12
 uses: actions/setup-python@v5
 with:
 python-version: "3.12"
 cache: pip
 cache-dependency-path: backend/requirements.txt
-​- name: Install backend dependencies
+- name: Install backend dependencies
 run: |
 python -m pip install --upgrade pip
 pip install -r backend/requirements.txt
-​- name: Verify FastAPI App Boots Cleanly (All 20 Routers)
+- name: Verify FastAPI App Boots Cleanly (All 20 Routers)
 env:
 PYTHONPATH: .
 LUMO_AUTO_CREATE_TABLES: "false"
 LUMO_AUTO_SEED: "false"
 run: |
 python -c "import backend.app.main; print('FASTAPI_BOOT_OK')"
-​- name: Lint Critical Syntax & Undefined Names (Ruff)
+- name: Lint Critical Syntax & Undefined Names (Ruff)
 run: ruff check --select=E9,F63,F7,F82 backend/app backend/tests
-​- name: Run Backend Auth, Security & All-20 E2E Test Suite
+- name: Run Backend Auth, Security & All-20 E2E Test Suite
 env:
 PYTHONPATH: .
 ENVIRONMENT: test
@@ -57,30 +57,30 @@ JWT_SECRET_KEY: ci_test_jwt_secret_key_32_characters_minimum
 CSRF_SECRET_KEY: ci_test_csrf_secret_key_32_characters_minimum
 run: |
 pytest backend/tests/test_auth_real.py backend/tests/test_all_20_features_e2e.py -v
-​web-build-and-e2e:
+web-build-and-e2e:
 name: Web Typecheck, Lint, Build & E2E
 runs-on: ubuntu-latest
 steps:
 - uses: actions/checkout@v4
-​- name: Set up Node.js 20
+- name: Set up Node.js 20
 uses: actions/setup-node@v4
 with:
 node-version: "20"
-​- name: Install dependencies
+- name: Install dependencies
 run: npm install --no-audit --no-fund
-​- name: Typecheck Web App
+- name: Typecheck Web App
 run: npm run typecheck --workspace=@lumo/web
-​- name: Build Next.js Production Bundle
+- name: Build Next.js Production Bundle
 env:
 NEXT_PUBLIC_API_URL: https://api.projectxhub.in
 run: npm run build --workspace=@lumo/web
-​docker-build-check:
+docker-build-check:
 name: Docker Production Build Verification
 runs-on: ubuntu-latest
 needs: [backend-test, web-build-and-e2e]
 steps:
 - uses: actions/checkout@v4
-​- name: Build Backend Production Image
+- name: Build Backend Production Image
 run: docker build -f backend/Dockerfile.prod -t lumo-backend:ci ./backend
-​- name: Build Web Production Image
+- name: Build Web Production Image
 run: docker build -f apps/web/Dockerfile -t lumo-web:ci .

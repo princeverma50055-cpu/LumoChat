@@ -445,6 +445,8 @@ export const CouncilPanel: React.FC<CouncilPanelProps> = ({
           })}
         </div>
       )}
+    
+      {verdict && (<button type="button" onClick={() => window.dispatchEvent(new CustomEvent("lumo:chat-result", { detail: { userText: "AI Council Verdict", assistantText: `### AI Council Verdict\n\n${verdict}`, toast: "AI Council Verdict sent to chat" } }))} style={{ marginTop: 10, padding: "8px 14px", borderRadius: 10, border: "1px solid var(--lumo-primary)", background: "var(--lumo-primary)", color: "#fff", fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>Send to Main Chat →</button>)}
     </div>
   );
 };

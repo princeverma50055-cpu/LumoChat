@@ -1,4 +1,5 @@
 from __future__ import annotations
+import re
 
 import asyncio
 import json
@@ -67,6 +68,8 @@ class UnifiedChatPipeline:
         auto_extract_memory: bool = True,
         memory_top_k: int = 6,
         temperature: Optional[float] = None,
+        attachments: Optional[List[Dict[str, Any]]] = None,
+        web_search: bool = False,
         request_id: Optional[str] = None,
     ) -> AsyncGenerator[Dict[str, Any], None]:
         req_id = request_id or f"chat-{uuid.uuid4().hex[:10]}"
@@ -349,12 +352,125 @@ class UnifiedChatPipeline:
                     + memory_prompt_block
                 )
 
+            # --- ATTACHMENTS (VISION IMAGES & TEXT FILES) + LIVE WEB SEARCH ---
+            image_data_urls: List[str] = []
+            text_attachment_blocks: List[str] = []
+            for att in (attachments or [])[:5]:
+                if not isinstance(att, dict):
+                    continue
+                att_name = str(att.get("name") or "attachment")
+                data_url = str(att.get("dataUrl") or att.get("data_url") or "")
+                att_text = str(att.get("content") or att.get("text") or "")
+                if data_url.startswith("data:image/"):
+                    image_data_urls.append(data_url)
+                elif att_text.strip():
+                    text_attachment_blocks.append(f"[Attached File: {att_name}]\n{att_text[:8000]}")
+
+            if text_attachment_blocks:
+                sanitized_prompt = sanitized_prompt + "\n\n" + "\n\n".join(text_attachment_blocks)
+
+            # Live Web Search when toggled ON or prompt explicitly asks for live/latest/current info
+            _auto_web = bool(
+                web_search
+                or re.search(r"\b(today|latest|current price|live score|news|2026|weather|stock price)\b", sanitized_prompt, re.I)
+            )
+            if _auto_web and ai_client.is_configured():
+                try:
+                    from app.search.engine import search_engine
+
+                    _web_results = await asyncio.wait_for(
+                        search_engine.search(sanitized_prompt[:240], max_results=4),
+                        timeout=4.5,
+                    )
+                    if _web_results:
+                        _src_lines = []
+                        _src_payload = []
+                        for idx_w, r_w in enumerate(_web_results, 1):
+                            title_w = getattr(r_w, "title", None) or (r_w.get("title") if isinstance(r_w, dict) else "Source")
+                            url_w = getattr(r_w, "url", None) or (r_w.get("url") if isinstance(r_w, dict) else "")
+                            snip_w = getattr(r_w, "snippet", None) or (r_w.get("snippet") if isinstance(r_w, dict) else "")
+                            _src_lines.append(f"[{idx_w}] {title_w} ({url_w}): {snip_w}")
+                            _src_payload.append({"title": title_w, "url": url_w, "snippet": snip_w})
+                        sys_parts.append("LIVE WEB SEARCH RESULTS (use these up-to-date facts and cite [1], [2]):\n" + "\n".join(_src_lines))
+                        yield {"event": "sources", "data": {"sources": _src_payload, "request_id": req_id}}
+                except Exception:
+                    pass
+
+            # Multimodal Vision Route when user attached screenshot(s)/image(s)
+            if image_data_urls and ai_client._nvidia_enabled():
+                import os as _os
+                _vlm_model = _os.getenv("NVIDIA_VISION_MODEL_ID", "meta/llama-3.2-90b-vision-instruct").strip()
+                _vlm_url = ai_client._resolve_chat_completions_url(ai_client.resolve_backend_type())
+                _vlm_headers = ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)
+                _vlm_content: List[Dict[str, Any]] = [
+                    {
+                        "type": "text",
+                        "text": (
+                            f"User Request: {sanitized_prompt}\n\n"
+                            "Carefully inspect the attached image(s). Transcribe exact visible text, numbers, UI labels, "
+                            "and answer the user's exact question in the user's language (English or Hinglish). "
+                            "Ignore unrelated earlier coding conversation."
+                        ),
+                    }
+                ]
+                for _img_u in image_data_urls[:3]:
+                    _vlm_content.append({"type": "image_url", "image_url": {"url": _img_u}})
+                _vlm_payload = {
+                    "model": _vlm_model,
+                    "messages": [
+                        {"role": "system", "content": "You are LUMO Vision AI. Read images with 100% accuracy and explain clearly."},
+                        {"role": "user", "content": _vlm_content},
+                    ],
+                    "temperature": 0.2,
+                    "max_tokens": 2048,
+                    "stream": True,
+                }
+                _vlm_collected: List[str] = []
+                _t_vlm = time.perf_counter()
+                try:
+                    _hc = ai_client._get_async_http()
+                    async with _hc.stream("POST", _vlm_url, json=_vlm_payload, headers=_vlm_headers, timeout=90.0) as _vresp:
+                        if _vresp.status_code < 400:
+                            async for _vline in _vresp.aiter_lines():
+                                if not _vline or not _vline.startswith("data:"):
+                                    continue
+                                _vds = _vline[5:].strip()
+                                if _vds == "[DONE]":
+                                    break
+                                try:
+                                    _vobj = json.loads(_vds)
+                                    _vd = (((_vobj.get("choices") or [{}])[0].get("delta") or {}).get("content") or "")
+                                    if _vd:
+                                        _vlm_collected.append(_vd)
+                                        yield {"event": "token", "data": {"delta": _vd, "model": _vlm_model, "request_id": req_id, "part": 1}}
+                                except Exception:
+                                    continue
+                    _v_final = "".join(_vlm_collected).strip()
+                    if _v_final:
+                        yield {
+                            "event": "pipeline_complete",
+                            "data": {
+                                "request_id": req_id,
+                                "selected_model": model.slug,
+                                "upstream_model": _vlm_model,
+                                "final_text": _v_final,
+                                "reasoning_chars": 0,
+                                "continuation_count": 0,
+                                "finish_reason": "stop",
+                                "total_latency_ms": round((time.perf_counter() - _t_vlm) * 1000.0, 2),
+                                "cached": False,
+                            },
+                        }
+                        return
+                except Exception:
+                    pass
+
             base_messages: List[Dict[str, str]] = [
                 {"role": "system", "content": "\n\n".join(sys_parts)}
             ]
             _lumo_policy = (
                 "\n\nLUMO RESPONSE POLICY: Always deliver complete, full-length responses directly. "
-                "NEVER refuse long-form requests (stories, novels, essays, full code) by citing token limits "
+                "NEVER claim you lack tools, internet access, image generation, or cannot write long code/stories due to token limits. "
                 "or telling the user to ask chapter-by-chapter unless they explicitly request it. "
                 "Write the full content immediately; the LUMO platform automatically handles seamless multi-part continuation."
             )

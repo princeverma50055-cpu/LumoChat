@@ -389,7 +389,7 @@ class SlashWorkflowEngine:
             "max_tokens": 2048,
             "stream": False,
         }
-        resp = await http_client.post(url, json=payload, timeout=120.0)
+        resp = await http_client.post(url, json=payload, timeout=120.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True))
         if resp.status_code >= 400:
             raise InferenceConfigurationError(
                 LumoErrorCode.AI_SERVICE_UNAVAILABLE,
@@ -493,7 +493,7 @@ class SlashWorkflowEngine:
                 url = ai_client._resolve_chat_completions_url(backend)
                 http_client = ai_client._get_async_http()
                 payload = {
-                    "model": model.slug,
+                    "model": model.resolve_upstream_model(),
                     "messages": [
                         {"role": "system", "content": step.system_prompt},
                         {"role": "user", "content": rendered_user},
@@ -504,7 +504,7 @@ class SlashWorkflowEngine:
                 }
                 think_filter = ThinkTagStreamFilter()
                 try:
-                    async with http_client.stream("POST", url, json=payload, timeout=150.0) as resp:
+                    async with http_client.stream("POST", url, json=payload, timeout=150.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)) as resp:
                         if resp.status_code >= 400:
                             raise InferenceConfigurationError(
                                 LumoErrorCode.AI_SERVICE_UNAVAILABLE,

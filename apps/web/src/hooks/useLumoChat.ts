@@ -842,11 +842,63 @@ export function useLumoChat({
     []
   );
 
+  const injectChatExchange = useCallback(
+    (userText: string, assistantText: string, modelLabel: string = "lumo-pro") => {
+      const nowIso = new Date().toISOString();
+      const uid = makeId("user");
+      const aid = makeId("asst");
+      const parentId = activeLeafId || null;
+
+      const uNode: ChatMessageNode = {
+        id: uid,
+        conversation_id: activeConversationId,
+        parent_message_id: parentId,
+        role: "user",
+        content: userText,
+        token_count: Math.max(1, Math.ceil(userText.length / 4)),
+        created_at: nowIso,
+        model_id: modelLabel,
+      };
+      const aNode: ChatMessageNode = {
+        id: aid,
+        conversation_id: activeConversationId,
+        parent_message_id: uid,
+        role: "assistant",
+        content: assistantText,
+        token_count: Math.max(1, Math.ceil(assistantText.length / 4)),
+        created_at: nowIso,
+        model_id: modelLabel,
+      };
+
+      setMessageTree((prev) => {
+        const nextTree = [...prev, uNode, aNode];
+        setConversations((convs) => {
+          const updated = convs.map((c) =>
+            c.id === activeConversationId
+              ? {
+                  ...c,
+                  title: c.messages.length === 0 ? userText.slice(0, 42) : c.title,
+                  updatedAt: nowIso,
+                  messages: nextTree,
+                }
+              : c
+          );
+          setTimeout(() => safeWriteStorage(STORAGE_KEYS.CONVERSATIONS, updated), 0);
+          return updated;
+        });
+        return nextTree;
+      });
+      setActiveLeafId(aid);
+    },
+    [activeConversationId, activeLeafId]
+  );
+
   return {
     activeBranch: resolveActiveBranch(),
     activeConversationId,
     messageTree,
     setMessageTree,
+    injectChatExchange,
     setActiveLeafId,
     streamingContent,
     streamingReasoning,

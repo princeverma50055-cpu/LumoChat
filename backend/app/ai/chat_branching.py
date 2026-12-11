@@ -390,7 +390,7 @@ class ChatBranchingEngine:
         http_client = ai_client._get_async_http()
 
         payload = {
-            "model": model.slug,
+            "model": model.resolve_upstream_model(),
             "messages": messages,
             "temperature": 0.6,
             "max_tokens": min(4096, model.max_output_tokens),
@@ -400,7 +400,7 @@ class ChatBranchingEngine:
         think_filter = ThinkTagStreamFilter()
         collected: List[str] = []
         try:
-            async with http_client.stream("POST", url, json=payload, timeout=150.0) as resp:
+            async with http_client.stream("POST", url, json=payload, timeout=150.0, headers=ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)) as resp:
                 if resp.status_code >= 400:
                     raise InferenceConfigurationError(
                         LumoErrorCode.AI_SERVICE_UNAVAILABLE,

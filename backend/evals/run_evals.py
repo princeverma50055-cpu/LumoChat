@@ -6,8 +6,10 @@ from pathlib import Path
 import sys
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
+REPO_ROOT = Path(__file__).resolve().parents[2]
+for _root in (REPO_ROOT, BACKEND_ROOT):
+    if str(_root) not in sys.path:
+        sys.path.insert(0, str(_root))
 
 from app.ai.prompt_builder import PromptBuilder
 from app.ai.router import LumoModelRouter

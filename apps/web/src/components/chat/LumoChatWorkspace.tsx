@@ -1721,6 +1721,34 @@ export const LumoChatWorkspace: React.FC<{
       await Promise.all(parallelTasks);
     }
 
+    if (autoRouteEnabled && promptToSend) {
+      /* LUMO 0ms Smart Auto-Router */
+      const lower = promptToSend.toLowerCase();
+      if (
+        /\b(longest|novel|full story|complete story|entire app|full codebase|multi-file|book|chapter|1000 lines|unlimited|argon)\b/.test(lower) ||
+        promptToSend.length > 900
+      ) {
+        effectiveModel = "lumo-argon-ultra";
+        effectiveThink = "deep";
+      } else if (
+        /\b(architect|system design|debug|refactor|algorithm|research|analyze|deep|long story|story|essay|guide)\b/.test(lower) ||
+        promptToSend.length > 260
+      ) {
+        effectiveModel = "lumo-pro-ultra";
+        effectiveThink = "deep";
+      } else if (
+        /\b(code|script|function|api|sql|react|python|typescript|fix|explain|compare|write)\b/.test(lower) ||
+        promptToSend.length > 80
+      ) {
+        effectiveModel = "lumo-pro";
+        effectiveThink = "balanced";
+      } else {
+        effectiveModel = "lumo-lite";
+        effectiveThink = "fast";
+      }
+      badge.routedModel = effectiveModel;
+    }
+
     setPipelinePhaseIdx(3);
     setLastPipelineBadge(badge);
 
@@ -2142,89 +2170,68 @@ export const LumoChatWorkspace: React.FC<{
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <strong style={{ fontSize: 13 }}>🧭 Smart Hybrid Auto-Router</strong>
+                  <strong style={{ fontSize: 13.5 }}>Auto</strong>
                   <span style={{ fontSize: 11, color: "var(--lumo-primary)", fontWeight: 700 }}>
                     {autoRouteEnabled ? "ON" : "OFF"}
                   </span>
                 </div>
                 <div style={{ fontSize: 11, color: "var(--lumo-text-muted)", marginTop: 2 }}>
-                  Routes across all 4 LUMO tiers on shared NVIDIA Nemotron 3 Ultra 550B
+                  Best model for your prompt
                 </div>
               </button>
 
-              {availableModels.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    setModelSlug(m.id);
-                    setAutoRouteEnabled(false);
-                    setModelMenuOpen(false);
-                    if (typeof window !== "undefined") {
-                      window.localStorage.setItem("lumo_selected_model", m.id);
-                    }
-                    showToast(`Switched to ${m.displayName} (${m.primaryModel})`);
-                  }}
-                  style={{
-                    textAlign: "left",
-                    padding: "9px 10px",
-                    borderRadius: 10,
-                    border:
-                      !autoRouteEnabled && m.id === modelSlug
-                        ? "1px solid var(--lumo-primary)"
-                        : "1px solid transparent",
-                    background:
-                      !autoRouteEnabled && m.id === modelSlug
-                        ? "var(--lumo-primary-soft)"
-                        : "transparent",
-                    color: "var(--lumo-text-primary)",
-                    cursor: "pointer",
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                    <strong style={{ fontSize: 13.5 }}>{m.displayName}</strong>
-                    <span style={{ fontSize: 10.5, color: "var(--lumo-primary)", fontWeight: 700 }}>
-                      {m.badge}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 11.5, color: "var(--lumo-text-muted)", marginTop: 2 }}>
-                    {m.description}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 10.5,
-                      color: "var(--lumo-text-secondary)",
-                      marginTop: 4,
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 1,
-                    }}
-                  >
-                    <span>
-                      ⚡ <strong>{m.primaryProvider}:</strong> {m.primaryModel}
-                    </span>
-                    <span style={{ color: "var(--lumo-text-muted)" }}>
-                      📏 Budget: {m.fallbackChain}
-                    </span>
-                  </div>
-                </button>
-              ))}
-
-              <div
-                style={{
-                  borderTop: "1px solid var(--lumo-border-subtle)",
-                  marginTop: 4,
-                  padding: "6px 8px 2px",
-                  fontSize: 10.5,
-                  color: "var(--lumo-text-muted)",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                }}
-              >
-                <span>⚡ Shared: Nemotron 3 Ultra 550B</span>
-                <span>💭 Thinking Stream: ON</span>
+              {availableModels.map((m) => {
+          const tokenLabel =
+            m.id === "lumo-lite"
+              ? "4K tokens"
+              : m.id === "lumo-pro"
+              ? "16K tokens"
+              : m.id === "lumo-pro-ultra"
+              ? "32K tokens"
+              : "Unlimited tokens";
+          const isSelected = !autoRouteEnabled && m.id === modelSlug;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => {
+                setModelSlug(m.id);
+                setAutoRouteEnabled(false);
+                setModelMenuOpen(false);
+                if (typeof window !== "undefined") {
+                  window.localStorage.setItem("lumo_selected_model", m.id);
+                }
+                showToast(`Switched to ${m.displayName}`);
+              }}
+              style={{
+                textAlign: "left",
+                padding: "8px 10px",
+                borderRadius: 10,
+                border: isSelected
+                  ? "1px solid var(--lumo-primary)"
+                  : "1px solid transparent",
+                background: isSelected
+                  ? "var(--lumo-primary-soft)"
+                  : "transparent",
+                color: "var(--lumo-text-primary)",
+                cursor: "pointer",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ fontSize: 13.5 }}>{m.displayName}</strong>
+                {isSelected && (
+                  <span style={{ fontSize: 11, color: "var(--lumo-primary)", fontWeight: 700 }}>
+                    ✓
+                  </span>
+                )}
               </div>
+              <div style={{ fontSize: 11.5, color: "var(--lumo-text-muted)", marginTop: 2 }}>
+                {tokenLabel}
+              </div>
+            </button>
+          );
+        })}
+
             </div>
           )}
         </div>

@@ -39,3 +39,4 @@ node_modules
 .env
 .env.local
 apps/web/.env.local
+*.tsbuildinfo

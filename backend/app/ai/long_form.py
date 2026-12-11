@@ -119,8 +119,8 @@ def deduplicate_continuation_prose(accumulated: str, new_chunk: str) -> str:
 
 class ArgonContinuationController:
     """
-    Controls safe multi-turn continuation for LUMO Argon Ultra when the provider
-    terminates a single completion with finish_reason == "length".
+    Controls safe multi-turn continuation when the provider terminates with
+    finish_reason == "length" OR leaves a Markdown code fence structurally unclosed.
     """
 
     def __init__(
@@ -142,16 +142,21 @@ class ArgonContinuationController:
         continuation_index: int,
         last_part_chars: int,
         cancelled: bool = False,
+        accumulated_text: str = "",
     ) -> Tuple[bool, str]:
         if cancelled:
             return False, "cancelled"
-        if (finish_reason or "").strip().lower() != "length":
-            return False, finish_reason or "stop"
         if continuation_index >= self.max_continuations:
             return False, "continuation_limit"
         if last_part_chars <= 0:
             return False, "no_progress"
-        return True, "continue"
+
+        reason_norm = (finish_reason or "").strip().lower()
+        if reason_norm == "length":
+            return True, "continue"
+        if accumulated_text and has_unclosed_code_fence(accumulated_text):
+            return True, "continue"
+        return False, finish_reason or "stop"
 
     def build_continuation_messages(
         self,

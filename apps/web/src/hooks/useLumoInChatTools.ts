@@ -218,7 +218,7 @@ export function useLumoInChatTools({
               else if (event === "file_ready") fileCardData = p;
               else if (event === "error") streamErr = String(p.error || p.code || "File error");
             } catch {}
-          }, ctrl.signal);
+          }, { signal: ctrl.signal, firstEventTimeoutMs: 55_000, idleTimeoutMs: 22_000 });
           if (!fileCardData && contentRef.current.trim().length > 40) {
             setToolStage(`Finalizing downloadable ${fmt.toUpperCase()} file…`);
             try {
@@ -284,7 +284,7 @@ export function useLumoInChatTools({
                 else if (event === "error") streamErr = String(p.error || p.code || "Deep Research error");
               } catch {}
             },
-            ctrl.signal
+            { signal: ctrl.signal, firstEventTimeoutMs: 55_000, idleTimeoutMs: 22_000 }
           );
           if (!contentRef.current.trim() && streamErr) throw new Error(streamErr);
           let finalDoc = contentRef.current.trim();
@@ -336,7 +336,7 @@ export function useLumoInChatTools({
                 else if (event === "error") streamErr = String(p.error || p.code || "Browser failed");
               } catch {}
             },
-            ctrl.signal
+            { signal: ctrl.signal, firstEventTimeoutMs: 55_000, idleTimeoutMs: 22_000 }
           );
           if (!contentRef.current.trim() && streamErr) throw new Error(streamErr);
           commitFinal(pageHeader + screenshotMd + contentRef.current.trim());
@@ -442,7 +442,7 @@ export function useLumoInChatTools({
                 else if (event === "error") streamErr = String(p.error || p.code || "Vision error");
               } catch {}
             },
-            ctrl.signal
+            { signal: ctrl.signal, firstEventTimeoutMs: 55_000, idleTimeoutMs: 22_000 }
           );
           if (!contentRef.current.trim() && streamErr) throw new Error(streamErr);
           commitFinal(metaLine + contentRef.current.trim());
@@ -542,7 +542,7 @@ export function useLumoInChatTools({
                 const str = data.trim();
                 if (!str || str === "[DONE]") return;
                 try { const p = JSON.parse(str); if (event === "token" && typeof p.delta === "string") appendStream(p.delta); } catch {}
-              }, ctrl.signal);
+              }, { signal: ctrl.signal, firstEventTimeoutMs: 55_000, idleTimeoutMs: 22_000 });
               if (contentRef.current.trim()) { commitFinal(contentRef.current.trim()); return; }
             }
           }

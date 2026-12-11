@@ -46,7 +46,7 @@ except ImportError:
 
 logger = logging.getLogger("lumo.ai.client")
 _NVAPI_KEY_RE = re.compile(r"nvapi-[A-Za-z0-9_\-]{8,}")
-_STREAM_HTTP_TIMEOUT = httpx.Timeout(connect=15.0, read=None, write=30.0, pool=15.0)
+_STREAM_HTTP_TIMEOUT = httpx.Timeout(connect=15.0, read=55.0, write=30.0, pool=15.0)
 
 
 def redact_secrets(text: str, extra_secrets: Optional[List[str]] = None) -> str:
@@ -918,7 +918,18 @@ class AIInferenceClient(SelfHostedInferenceClient):
                                     f"[{LumoErrorCode.AI_SERVICE_UNAVAILABLE.value}] Upstream returned HTTP {response.status_code}: {safe_body}",
                                 )
 
-                            async for line in response.aiter_lines():
+                            line_iter = response.aiter_lines().__aiter__()
+                            while True:
+                                chunk_timeout = 50.0 if emitted_chunks == 0 else 20.0
+                                try:
+                                    line = await asyncio.wait_for(line_iter.__anext__(), timeout=chunk_timeout)
+                                except StopAsyncIteration:
+                                    break
+                                except asyncio.TimeoutError:
+                                    if emitted_chunks > 0:
+                                        finish_reason = "stalled"
+                                        break
+                                    raise
                                 if self.is_cancelled(req_id):
                                     finish_reason = "cancelled"
                                     break

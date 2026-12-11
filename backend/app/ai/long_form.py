@@ -152,7 +152,7 @@ class ArgonContinuationController:
             return False, "no_progress"
 
         reason_norm = (finish_reason or "").strip().lower()
-        if reason_norm == "length":
+        if reason_norm in ("length", "stalled"):
             return True, "continue"
         if accumulated_text and has_unclosed_code_fence(accumulated_text):
             return True, "continue"

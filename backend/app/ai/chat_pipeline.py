@@ -24,7 +24,7 @@ from app.core.contracts import LumoErrorCode
 logger = logging.getLogger("lumo.ai.chat_pipeline")
 
 DEFAULT_NVIDIA_VISION_MODEL_ID = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-STREAM_TIMEOUT = httpx.Timeout(connect=15.0, read=None, write=30.0, pool=15.0)
+STREAM_TIMEOUT = httpx.Timeout(connect=15.0, read=55.0, write=30.0, pool=15.0)
 _CONT_OVERLAP_BUFFER_CHARS = 220
 
 
@@ -867,6 +867,11 @@ class UnifiedChatPipeline:
                     if not should_cont:
                         if next_status in ("continuation_limit", "cancelled"):
                             finish_reason = next_status
+                        break
+
+                    # Hand off cleanly before Vercel's 60s serverless proxy cap so client resumes in a fresh wave
+                    if (time.perf_counter() - t0) >= 42.0:
+                        finish_reason = "length"
                         break
 
                     continuation_count += 1

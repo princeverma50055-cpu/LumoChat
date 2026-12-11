@@ -84,7 +84,7 @@ const STORAGE_KEYS = {
   SAVED_RESPONSES: "lumo_saved_responses_v2",
 };
 
-const MAX_CLIENT_AUTO_CONTINUES = 3;
+const MAX_CLIENT_AUTO_CONTINUES = 6;
 
 const IGNORED_META_EVENTS = new Set([
   "pipeline_firewall",
@@ -125,6 +125,13 @@ function safeWriteStorage<T>(key: string, value: T): void {
   } catch {
     // Ignore storage quota errors safely
   }
+}
+
+function hasIncompleteEnding(text: string): boolean {
+  const trimmed = (text || "").trimEnd();
+  if (trimmed.length < 140) return false;
+  if (hasUnclosedCodeFence(trimmed)) return true;
+  return /[,;:\u2014\-]$/.test(trimmed);
 }
 
 function hasUnclosedCodeFence(text: string): boolean {
@@ -419,6 +426,11 @@ export function useLumoChat({
         let roundDoneReceived = false;
         let roundStreamError: string | null = null;
         let roundNewChars = 0;
+        let roundTimedOut = false;
+
+        const turnCtrl = new AbortController();
+        const forwardAbort = () => turnCtrl.abort();
+        ctrl.signal.addEventListener("abort", forwardAbort, { once: true });
 
         try {
           const res = await fetch("/api/lumo", {
@@ -439,7 +451,7 @@ export function useLumoChat({
               web_search: turnWebSearch,
               stream: true,
             }),
-            signal: ctrl.signal,
+            signal: turnCtrl.signal,
           });
 
           const serverReqId = res.headers.get("x-lumo-request-id");
@@ -562,9 +574,12 @@ export function useLumoChat({
                 }
               },
               {
-                signal: ctrl.signal,
-                onHeartbeat: () => {
-                  // Keep UI stage responsive during long thinking / continuation pauses
+                signal: turnCtrl.signal,
+                firstEventTimeoutMs: 55_000,
+                idleTimeoutMs: 22_000,
+                onTimeout: () => {
+                  roundTimedOut = true;
+                  turnCtrl.abort();
                 },
               }
             );
@@ -574,7 +589,7 @@ export function useLumoChat({
               newChars: roundNewChars,
               completedCleanly: roundDoneReceived && !roundStreamError,
               streamErrored: Boolean(roundStreamError),
-              disconnectAfterTokens: !roundDoneReceived && roundNewChars > 0,
+              disconnectAfterTokens: (!roundDoneReceived || roundTimedOut) && (roundNewChars > 0 || accumulated.length > 0),
             };
           }
 
@@ -641,6 +656,15 @@ export function useLumoChat({
           };
         } catch (err) {
           if ((err as Error)?.name === "AbortError") {
+            if (roundTimedOut && !ctrl.signal.aborted) {
+              return {
+                ok: roundNewChars > 0 || accumulated.length > 0,
+                newChars: roundNewChars,
+                completedCleanly: false,
+                streamErrored: false,
+                disconnectAfterTokens: roundNewChars > 0 || accumulated.length > 0,
+              };
+            }
             throw err;
           }
           lastStreamError =
@@ -683,7 +707,8 @@ export function useLumoChat({
             result.disconnectAfterTokens ||
             (!result.completedCleanly && result.newChars > 0) ||
             finishReason === "length" ||
-            hasUnclosedCodeFence(accumulated);
+            finishReason === "stalled" ||
+            hasIncompleteEnding(accumulated);
 
           if (!needsContinue) break;
 

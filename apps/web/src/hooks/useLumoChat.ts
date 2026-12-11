@@ -95,6 +95,15 @@ const IGNORED_META_EVENTS = new Set([
   "router",
 ]);
 
+function formatLumoModelLabel(slug: string): string {
+  const s = (slug || "lumo-pro").trim().toLowerCase();
+  if (s === "lumo-lite") return "LUMO Lite";
+  if (s === "lumo-pro") return "LUMO Pro";
+  if (s === "lumo-pro-ultra") return "LUMO Pro Ultra";
+  if (s === "lumo-argon-ultra" || s === "lumo-max") return "LUMO Argon Ultra";
+  return "LUMO";
+}
+
 function makeId(prefix: string): string {
   return prefix + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
 }
@@ -155,7 +164,7 @@ export function useLumoChat({
   const [streamingReasoning, setStreamingReasoning] = useState("");
   const [continuationPart, setContinuationPart] = useState<number | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [processingStage, setProcessingStage] = useState<string>("Connecting to LUMO...");
+  const [processingStage, setProcessingStage] = useState<string>("LUMO thinking…");
   const [error, setError] = useState<string | null>(null);
   const [lastFailedRequest, setLastFailedRequest] = useState<{
     content: string;
@@ -335,8 +344,8 @@ export function useLumoChat({
           : webSearch
           ? "Searching live web..."
           : thinkingLevel === "fast"
-          ? "Generating fast reply..."
-          : "Thinking with LUMO..."
+          ? formatLumoModelLabel(modelSlug) + " replying…"
+          : formatLumoModelLabel(modelSlug) + " thinking…"
       );
       setError(null);
       setLastFailedRequest(null);
@@ -442,7 +451,7 @@ export function useLumoChat({
             setProcessingStage(
               isContinuationRound
                 ? "Continuing seamlessly (Part " + (continuationCount + 1) + ")..."
-                : "Streaming response..."
+                : formatLumoModelLabel(modelSlug) + " replying…"
             );
 
             await consumeSseStream(
@@ -463,7 +472,7 @@ export function useLumoChat({
                       accumulatedReasoning += rDelta;
                       streamingReasoningRef.current = accumulatedReasoning;
                       setStreamingReasoning(accumulatedReasoning);
-                      setProcessingStage("Thinking...");
+                      setProcessingStage(formatLumoModelLabel(modelSlug) + " thinking…");
                     }
                   } else if (event === "continuation") {
                     const partNum = Number(parsed?.part || continuationCount + 2);

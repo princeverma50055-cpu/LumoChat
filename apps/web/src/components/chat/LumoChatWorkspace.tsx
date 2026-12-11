@@ -18,6 +18,10 @@ import {
   LiveVoicePersonaId,
   useLumoLiveVoice,
 } from "../../hooks/useLumoLiveVoice";
+import {
+  IN_CHAT_TOOL_PLACEHOLDERS,
+  useLumoInChatTools,
+} from "../../hooks/useLumoInChatTools";
 import { BranchSelector } from "./BranchSelector";
 
 // All 20 LUMO Studio Feature Panels
@@ -198,7 +202,7 @@ const QUICK_SLASH_COMMANDS = [
   { cmd: "/pitch", hint: "10-slide startup pitch blueprint" },
 ];
 
-// Shared NVIDIA Nemotron 3 Ultra 550B across all 4 LUMO tiers (aligned with backend registry.py)
+// Official 4-tier LUMO Neural Core profiles
 const DEFAULT_LUMO_MODELS: LumoModelCard[] = [
   {
     id: "lumo-lite",
@@ -209,8 +213,8 @@ const DEFAULT_LUMO_MODELS: LumoModelCard[] = [
     maxOutputTokens: 4096,
     allowedThinkingModes: ["fast", "standard"],
     available: true,
-    primaryProvider: "NVIDIA NIM (Backend)",
-    primaryModel: "nvidia/nemotron-3-ultra-550b-a55b",
+    primaryProvider: "LUMO Neural Core",
+    primaryModel: "lumo-neural-v3",
     fallbackChain: "Up to 4,096 output tokens + auto-continuation",
     strengths: "Fast everyday Q&A, voice & quick snippets",
   },
@@ -223,8 +227,8 @@ const DEFAULT_LUMO_MODELS: LumoModelCard[] = [
     maxOutputTokens: 16384,
     allowedThinkingModes: ["fast", "standard", "high"],
     available: true,
-    primaryProvider: "NVIDIA NIM (Backend)",
-    primaryModel: "nvidia/nemotron-3-ultra-550b-a55b",
+    primaryProvider: "LUMO Neural Core",
+    primaryModel: "lumo-neural-v3",
     fallbackChain: "Up to 16,384 output tokens + seamless continuation",
     strengths: "Advanced coding, vision & explanations",
   },
@@ -237,8 +241,8 @@ const DEFAULT_LUMO_MODELS: LumoModelCard[] = [
     maxOutputTokens: 32768,
     allowedThinkingModes: ["standard", "high"],
     available: true,
-    primaryProvider: "NVIDIA NIM (Backend)",
-    primaryModel: "nvidia/nemotron-3-ultra-550b-a55b",
+    primaryProvider: "LUMO Neural Core",
+    primaryModel: "lumo-neural-v3",
     fallbackChain: "Up to 32,768 output tokens + multi-part continuation",
     strengths: "Complex programming & deep reasoning",
   },
@@ -251,8 +255,8 @@ const DEFAULT_LUMO_MODELS: LumoModelCard[] = [
     maxOutputTokens: 32768,
     allowedThinkingModes: ["high"],
     available: true,
-    primaryProvider: "NVIDIA NIM (Backend)",
-    primaryModel: "nvidia/nemotron-3-ultra-550b-a55b",
+    primaryProvider: "LUMO Neural Core",
+    primaryModel: "lumo-neural-v3",
     fallbackChain: "Provider max capacity + up to 12 seamless continuations",
     strengths: "Very large codegen & exhaustive long-form",
   },
@@ -617,7 +621,7 @@ const NeuralThinkingVisualizer: React.FC<{
             {stageLabel || "LUMO is thinking…"}
           </div>
           <div style={{ fontSize: 11.5, color: "var(--lumo-text-muted)", marginTop: 1 }}>
-            {engineLabel || "NVIDIA Nemotron 3 Ultra 550B thinking & streaming pipeline active"}
+            {engineLabel || "LUMO Neural Core • Thinking & live streaming"}
           </div>
         </div>
       </div>
@@ -1100,10 +1104,10 @@ export const LumoChatWorkspace: React.FC<{
             maxOutputTokens: m.maxOutputTokens || 8192,
             allowedThinkingModes: m.allowedThinkingModes || ["fast", "balanced"],
             available: true,
-            primaryProvider: "NVIDIA NIM (Backend)",
-            primaryModel: "nvidia/nemotron-3-ultra-550b-a55b",
-            fallbackChain: "Shared NVIDIA Nemotron 3 Ultra backend",
-            strengths: "Shared NVIDIA Nemotron 3 Ultra backend",
+            primaryProvider: "LUMO Neural Core",
+            primaryModel: "lumo-neural-v3",
+            fallbackChain: "LUMO Neural Core Engine",
+            strengths: "LUMO Neural Core Engine",
           });
         }
       });
@@ -1166,6 +1170,7 @@ export const LumoChatWorkspace: React.FC<{
 
   // Refs
   const endRef = useRef<HTMLDivElement | null>(null);
+  const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const camInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1251,6 +1256,78 @@ export const LumoChatWorkspace: React.FC<{
     setActiveStudioTool(toolId);
   }, []);
 
+  const {
+    isToolRunning,
+    toolStage,
+    toolContent,
+    toolMeta,
+    runToolInChat,
+    stopToolExecution,
+  } = useLumoInChatTools({
+    modelSlug,
+    userId: activeUserId,
+    getHistory: () =>
+      activeBranch.slice(-10).map((m) => ({ role: m.role, content: m.content })),
+    getLastAssistantText: () => {
+      const lastAsst = [...activeBranch].reverse().find((m) => m.role === "assistant");
+      return lastAsst?.content || "";
+    },
+    onCommitExchange: (userText, assistantText, label) => {
+      injectChatExchange(userText, assistantText, label || modelSlug);
+    },
+    onFallbackChat: async (promptText, opts) => {
+      await sendMessage(
+        promptText,
+        opts?.modelSlug || modelSlug,
+        opts?.thinkingLevel || think,
+        opts?.attachments || [],
+        Boolean(opts?.webSearch),
+        responseLength
+      );
+    },
+    onToast: showToast,
+  });
+
+  const activateInChatTool = useCallback(
+    (toolId: StudioToolId) => {
+      setToolsDrawerOpen(false);
+      setThreeDotOpen(false);
+      setModelMenuOpen(false);
+      setPlusOpen(false);
+      if (toolId === "voice_mode") {
+        setVoiceTalkOpen(true);
+        startLiveVoiceTurn();
+        return;
+      }
+      const instant = new Set<StudioToolId>(["scheduler", "memory", "context", "hallucination", "branching", "model_hub"]);
+      if (input.trim() || (toolId === "vision_debug" && attachments.some((a) => a.type === "image"))) {
+        const txt = input.trim();
+        const atts = [...attachments];
+        setInput("");
+        setAttachments([]);
+        setPinnedFeature(toolId);
+        void runToolInChat(toolId, txt, atts);
+        return;
+      }
+      if (toolId === "vision_debug") {
+        setPinnedFeature("vision_debug");
+        showToast("👁️ Vision Debug active in chat — pick an image");
+        imgInputRef.current?.click();
+        return;
+      }
+      if (instant.has(toolId)) {
+        setPinnedFeature(toolId);
+        void runToolInChat(toolId, "", []);
+        return;
+      }
+      setPinnedFeature(toolId);
+      const meta = STUDIO_TOOLS.find((t) => t.id === toolId);
+      if (meta) showToast(`${meta.icon} ${meta.label} active in chat`);
+      setTimeout(() => promptInputRef.current?.focus(), 60);
+    },
+    [attachments, input, runToolInChat, setVoiceTalkOpen, showToast, startLiveVoiceTurn]
+  );
+
   const autoDetected = useMemo(
     () => (autoApplyEnabled ? detectAutoFeature(input, attachments) : null),
     [autoApplyEnabled, input, attachments]
@@ -1280,7 +1357,7 @@ export const LumoChatWorkspace: React.FC<{
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [activeBranch.length, streamingContent, isStreaming]);
+  }, [activeBranch.length, streamingContent, isStreaming, toolContent, isToolRunning]);
 
   const cleanupAudio = useCallback(() => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -1488,7 +1565,33 @@ export const LumoChatWorkspace: React.FC<{
   const sendWithPipeline = async (overridePrompt?: string) => {
     const rawText = (overridePrompt ?? input).trim();
     const curAtts = overridePrompt ? [] : [...attachments];
-    if ((!rawText && !curAtts.length) || isStreaming) return;
+    if ((!rawText && !curAtts.length) || isStreaming || isToolRunning) return;
+    if (!overridePrompt && pinnedFeature) {
+      const t = pinnedFeature;
+      setInput(""); setAttachments([]); setPlusOpen(false);
+      await runToolInChat(t, rawText, curAtts);
+      return;
+    }
+    if (rawText && !curAtts.length) {
+      if (/^(?:deep\s+(?:re)?search|research\s+about)\b/i.test(rawText)) {
+        if (!overridePrompt) { setInput(""); setAttachments([]); }
+        setPlusOpen(false);
+        await runToolInChat("deep_research", rawText.replace(/^(?:deep\s+(?:re)?search|research\s+about)\s*/i, ""), []);
+        return;
+      }
+      if (/^(?:browse|open\s+website|scrape|visit)\s+https?:\/\//i.test(rawText)) {
+        if (!overridePrompt) { setInput(""); setAttachments([]); }
+        setPlusOpen(false);
+        await runToolInChat("browser_agent", rawText, []);
+        return;
+      }
+      if (/^(?:ai\s+council|council\s+debate)\b/i.test(rawText)) {
+        if (!overridePrompt) { setInput(""); setAttachments([]); }
+        setPlusOpen(false);
+        await runToolInChat("council", rawText, []);
+        return;
+      }
+    }
 
     let promptToSend = rawText;
     if (!overridePrompt) {
@@ -2325,7 +2428,7 @@ export const LumoChatWorkspace: React.FC<{
                 </button>
                 <button
                   type="button"
-                  onClick={() => openStudioTool("context")}
+                  onClick={() => activateInChatTool("context")}
                   style={menuActionStyle}
                 >
                   🗜️ Compress Context
@@ -2455,7 +2558,7 @@ export const LumoChatWorkspace: React.FC<{
               <div>
                 <strong style={{ fontSize: 15 }}>✨ LUMO Studio Tools (20)</strong>
                 <div style={{ fontSize: 11.5, color: "var(--lumo-text-muted)" }}>
-                  Open any agent or studio without leaving your chat
+                  Tap any tool to run it directly inside Chat
                 </div>
               </div>
               <button
@@ -2503,7 +2606,7 @@ export const LumoChatWorkspace: React.FC<{
                         key={tool.id}
                         type="button"
                         className="lumo-chip-hover"
-                        onClick={() => openStudioTool(tool.id)}
+                        onClick={() => activateInChatTool(tool.id)}
                         style={{
                           textAlign: "left",
                           padding: "9px 10px",
@@ -2810,7 +2913,7 @@ export const LumoChatWorkspace: React.FC<{
         style={{ flex: 1, overflowY: "auto", padding: "8px 16px 24px" }}
       >
         <div style={{ maxWidth: 780, margin: "0 auto", display: "flex", flexDirection: "column", gap: 18 }}>
-          {activeBranch.length === 0 && !isStreaming && (
+          {activeBranch.length === 0 && !isStreaming && !isToolRunning && (
             <div className="lumo-anim-msg-ai" style={{ marginTop: "14vh", textAlign: "center", padding: "20px 12px" }}>
               <div
                 style={{
@@ -3545,14 +3648,39 @@ export const LumoChatWorkspace: React.FC<{
             ) : (
               <NeuralThinkingVisualizer
                 themeKey={activeVisualTheme}
-                stageLabel={processingStage || "Generating response…"}
+                stageLabel={processingStage || `${curModel.displayName} thinking…`}
                 firewallEnabled={firewallEnabled}
                 memoryEnabled={memoryEnabled}
                 autoRouteEnabled={autoRouteEnabled}
                 activeStageIndex={pipelinePhaseIdx}
-                engineLabel={`${curModel.primaryProvider} (${curModel.primaryModel}) • Thinking & streaming active`}
+                engineLabel={`${curModel.displayName} • Thinking & live streaming`}
               />
             ))}
+
+          {isToolRunning && (
+            <article className="lumo-anim-msg-ai" style={{ padding: "8px 2px" }}>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--lumo-primary)", marginBottom: 6, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span>{toolMeta?.icon || "✦"} {toolMeta?.label || curModel.displayName}</span>
+                {toolStage && <span style={{ fontSize: 11.5, fontWeight: 500, color: "var(--lumo-text-muted)" }}>• {toolStage}</span>}
+              </div>
+              {toolContent ? (
+                <div>
+                  {renderFormattedMessage(toolContent, showToast, true, () => openStudioTool("canvas"))}
+                  <span className="lumo-stream-caret" />
+                </div>
+              ) : (
+                <NeuralThinkingVisualizer
+                  themeKey={activeVisualTheme}
+                  stageLabel={toolStage || `${toolMeta?.label || curModel.displayName} running…`}
+                  firewallEnabled={firewallEnabled}
+                  memoryEnabled={memoryEnabled}
+                  autoRouteEnabled={autoRouteEnabled}
+                  activeStageIndex={3}
+                  engineLabel={`${curModel.displayName} • Running directly in chat`}
+                />
+              )}
+            </article>
+          )}
 
           {error && (
             <div
@@ -3804,9 +3932,9 @@ export const LumoChatWorkspace: React.FC<{
               >
                 🎨 Canvas
               </button>
-              <button type="button" onClick={() => openStudioTool("deep_research")} className="lumo-pill-dark">🔬 Deep Research</button>
-              <button type="button" onClick={() => openStudioTool("vision_debug")} className="lumo-pill-dark">👁️ Vision Debug</button>
-              <button type="button" onClick={() => openStudioTool("data_analyst")} className="lumo-pill-dark">📊 Data Analyst</button>
+              <button type="button" onClick={() => activateInChatTool("deep_research")} className="lumo-pill-dark">🔬 Deep Research</button>
+              <button type="button" onClick={() => activateInChatTool("vision_debug")} className="lumo-pill-dark">👁️ Vision Debug</button>
+              <button type="button" onClick={() => activateInChatTool("data_analyst")} className="lumo-pill-dark">📊 Data Analyst</button>
               <button
                 type="button"
                 onClick={() => {
@@ -3932,7 +4060,7 @@ export const LumoChatWorkspace: React.FC<{
                 {autoDetected && (!pinnedToolMeta || pinnedToolMeta.id !== autoDetected.toolId) && (
                   <button
                     type="button"
-                    onClick={() => openStudioTool(autoDetected.toolId)}
+                    onClick={() => activateInChatTool(autoDetected.toolId)}
                     title={autoDetected.reason}
                     className="lumo-anim-msg-ai"
                     style={{
@@ -3958,6 +4086,7 @@ export const LumoChatWorkspace: React.FC<{
             {/* Textarea */}
             <textarea
               id="lumo-workspace-prompt"
+              ref={promptInputRef}
               rows={1}
               value={input}
               onFocus={() => setComposerFocused(true)}
@@ -3969,7 +4098,7 @@ export const LumoChatWorkspace: React.FC<{
                   void sendWithPipeline();
                 }
               }}
-              placeholder="Ask LUMO..."
+              placeholder={pinnedFeature ? IN_CHAT_TOOL_PLACEHOLDERS[pinnedFeature] || "Ask LUMO..." : "Ask LUMO..."}
               style={{
                 width: "100%",
                 border: "none",
@@ -4024,11 +4153,11 @@ export const LumoChatWorkspace: React.FC<{
                 </button>
 
                 {/* Rightmost Circular Action: Stop / Up-Arrow Send / Live Voice Talk Wave */}
-                {isStreaming ? (
+                {isStreaming || isToolRunning ? (
                   <button
                     type="button"
                     aria-label="Stop generation"
-                    onClick={stopGeneration}
+                    onClick={isToolRunning ? stopToolExecution : stopGeneration}
                     style={{
                       width: 40,
                       height: 40,
@@ -4362,7 +4491,7 @@ export const LumoChatWorkspace: React.FC<{
             <div style={{ fontSize: 13.5, display: "flex", flexDirection: "column", gap: 6 }}>
               <div><strong>Message ID:</strong> {detailsModalMsg.id}</div>
               <div><strong>LUMO Tier:</strong> {detailsModalMsg.model_id || modelSlug}</div>
-              <div><strong>Primary Engine:</strong> {curModel.primaryProvider} ({curModel.primaryModel})</div>
+              <div><strong>Engine:</strong> {curModel.displayName} · LUMO Neural Core</div>
               <div><strong>Tier Policy:</strong> {curModel.fallbackChain}</div>
               <div><strong>Tokens:</strong> {detailsModalMsg.token_count}</div>
               <div>

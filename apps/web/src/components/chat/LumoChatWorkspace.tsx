@@ -20,6 +20,7 @@ import {
 } from "../../hooks/useLumoLiveVoice";
 import {
   IN_CHAT_TOOL_PLACEHOLDERS,
+  isNaturalFileCreationPrompt,
   useLumoInChatTools,
 } from "../../hooks/useLumoInChatTools";
 import { BranchSelector } from "./BranchSelector";
@@ -72,7 +73,8 @@ type StudioToolId =
   | "hallucination"
   | "eval_arena"
   | "firewall"
-  | "model_hub";
+  | "model_hub"
+  | "file_creator";
 
 type VisualTheme = "default" | "research" | "canvas" | "council" | "shield" | "data";
 
@@ -184,6 +186,7 @@ const STUDIO_TOOLS: StudioToolMeta[] = [
   { id: "eval_arena", num: 18, icon: "🏆", label: "Eval Arena", shortDesc: "Side-by-side LLM battle, Blind ELO & rubrics", category: "trust" },
   { id: "firewall", num: 19, icon: "🔐", label: "PII Firewall", shortDesc: "DPDP PII vault & prompt injection guard", category: "trust" },
   { id: "model_hub", num: 20, icon: "🚀", label: "Model Hub", shortDesc: "VRAM calculator & 1-click GPU cluster deploy", category: "trust" },
+  { id: "file_creator", num: 21, icon: "📄", label: "Create Any File", shortDesc: "Research & generate downloadable PDF, DOCX, XLSX, PPTX, CSV, TXT, ZIP", category: "studio" },
 ];
 
 const STUDIO_CATEGORY_LABELS: Record<StudioToolMeta["category"], string> = {
@@ -677,6 +680,83 @@ const NeuralThinkingVisualizer: React.FC<{
    SUB-COMPONENT: CODE BLOCK CARD (Copy, Download, Collapse, Fullscreen, Canvas)
    ============================================================================ */
 
+
+interface LumoFilePayload {
+  file_id?: string;
+  filename: string;
+  format: string;
+  size_kb?: number;
+  download_url?: string;
+  data_url?: string | null;
+  sources_count?: number;
+}
+
+const FILE_BADGE_MAP: Record<string, { icon: string; color: string }> = {
+  pdf: { icon: "📕", color: "#ef4444" }, docx: { icon: "📘", color: "#2563eb" },
+  xlsx: { icon: "📗", color: "#16a34a" }, pptx: { icon: "📙", color: "#ea580c" },
+  csv: { icon: "📊", color: "#10b981" }, html: { icon: "🌐", color: "#06b6d4" },
+  zip: { icon: "📦", color: "#a855f7" }, json: { icon: "🧾", color: "#eab308" },
+};
+
+const FileDownloadCard: React.FC<{ payloadJson: string; onToast: (msg: string) => void }> = ({ payloadJson, onToast }) => {
+  let meta: LumoFilePayload | null = null;
+  try { meta = JSON.parse(payloadJson) as LumoFilePayload; } catch { return null; }
+  if (!meta?.filename) return null;
+  const fmt = (meta.format || "file").toLowerCase();
+  const badge = FILE_BADGE_MAP[fmt] || { icon: "📄", color: "#3b82f6" };
+
+  const triggerDownload = async () => {
+    try {
+      if (meta?.data_url) {
+        const blob = await (await fetch(meta.data_url)).blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = meta.filename; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        onToast(`Downloading ${meta.filename}`);
+        return;
+      }
+      if (meta?.download_url) {
+        const a = document.createElement("a");
+        a.href = meta.download_url; a.download = meta.filename; document.body.appendChild(a); a.click(); a.remove();
+        onToast(`Downloading ${meta.filename}`);
+      }
+    } catch { if (meta?.download_url) window.open(meta.download_url, "_blank"); }
+  };
+
+  const openPreview = async () => {
+    try {
+      if (meta?.data_url) {
+        const blob = await (await fetch(meta.data_url)).blob();
+        window.open(URL.createObjectURL(blob), "_blank", "noopener,noreferrer");
+        return;
+      }
+      if (meta?.download_url) window.open(meta.download_url, "_blank", "noopener,noreferrer");
+    } catch {}
+  };
+
+  const canPreview = fmt === "pdf" || fmt === "html" || fmt === "txt" || fmt === "json";
+  return (
+    <div className="lumo-anim-msg-ai" style={{ margin: "8px 0 12px", padding: "12px 14px", borderRadius: 14, background: "var(--lumo-bg-surface)", border: `1.5px solid ${badge.color}55`, boxShadow: `0 6px 20px ${badge.color}18`, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0, flex: 1 }}>
+        <div style={{ width: 42, height: 42, borderRadius: 11, background: `${badge.color}1a`, border: `1px solid ${badge.color}44`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 21, flexShrink: 0 }}>{badge.icon}</div>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--lumo-text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{meta.filename}</div>
+          <div style={{ fontSize: 11.5, color: "var(--lumo-text-muted)", marginTop: 2 }}>
+            <strong style={{ color: badge.color }}>{fmt.toUpperCase()}</strong>
+            {typeof meta.size_kb === "number" ? ` · ${meta.size_kb} KB` : ""}
+            {meta.sources_count ? ` · ${meta.sources_count} web sources` : ""} · Ready to download
+          </div>
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: 7, flexShrink: 0 }}>
+        {canPreview && <button type="button" onClick={() => void openPreview()} className="lumo-pill-dark" style={{ fontSize: 12, padding: "6px 11px" }}>👁️ Open</button>}
+        <button type="button" onClick={() => void triggerDownload()} className="lumo-btn-orange" style={{ fontSize: 12.5, padding: "7px 14px", fontWeight: 700 }}>⬇️ Download</button>
+      </div>
+    </div>
+  );
+};
+
 const CodeBlockCard: React.FC<{
   lang: string;
   code: string;
@@ -1058,6 +1138,9 @@ function renderFormattedMessage(
       const first = (rawLines[0] || "").trim();
       const hasLang = /^[a-zA-Z0-9_+-]+$/.test(first);
       const code = hasLang ? rawLines.slice(1).join("\n") : rawLines.join("\n");
+      if (hasLang && first.toLowerCase() === "lumo-file") {
+        return <FileDownloadCard key={i} payloadJson={code} onToast={onToast} />;
+      }
       return (
         <CodeBlockCard
           key={i}
@@ -1573,6 +1656,12 @@ export const LumoChatWorkspace: React.FC<{
       return;
     }
     if (rawText && !curAtts.length) {
+      if (isNaturalFileCreationPrompt(rawText)) {
+        if (!overridePrompt) { setInput(""); setAttachments([]); }
+        setPlusOpen(false);
+        await runToolInChat("file_creator", rawText, []);
+        return;
+      }
       if (/^(?:deep\s+(?:re)?search|research\s+about)\b/i.test(rawText)) {
         if (!overridePrompt) { setInput(""); setAttachments([]); }
         setPlusOpen(false);
@@ -3932,6 +4021,7 @@ export const LumoChatWorkspace: React.FC<{
               >
                 🎨 Canvas
               </button>
+              <button type="button" onClick={() => activateInChatTool("file_creator")} className="lumo-pill-dark">📄 Create File</button>
               <button type="button" onClick={() => activateInChatTool("deep_research")} className="lumo-pill-dark">🔬 Deep Research</button>
               <button type="button" onClick={() => activateInChatTool("vision_debug")} className="lumo-pill-dark">👁️ Vision Debug</button>
               <button type="button" onClick={() => activateInChatTool("data_analyst")} className="lumo-pill-dark">📊 Data Analyst</button>

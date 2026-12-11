@@ -8,7 +8,7 @@ export type InChatToolId =
   | "deep_research" | "council" | "scheduler" | "browser_agent" | "mcp_hub"
   | "memory" | "workspaces" | "branching" | "context" | "workflows"
   | "canvas" | "repo_analyzer" | "voice_mode" | "vision_debug" | "data_analyst"
-  | "hybrid_router" | "hallucination" | "eval_arena" | "firewall" | "model_hub";
+  | "hybrid_router" | "hallucination" | "eval_arena" | "firewall" | "model_hub" | "file_creator";
 
 export interface InChatToolMeta {
   id: InChatToolId;
@@ -37,6 +37,7 @@ export const IN_CHAT_TOOL_PLACEHOLDERS: Record<InChatToolId, string> = {
   eval_arena: "🏆 Eval Arena: Enter a prompt to compare two LUMO perspectives in chat...",
   firewall: "🔐 PII Firewall: Enter text to scan & redact sensitive PII in chat...",
   model_hub: "🚀 Model Hub: Check LUMO model capacities or deployment sizing in chat...",
+  file_creator: "📄 Create File: Ask for any PDF, Word, Excel, PPT, CSV, TXT, HTML, JSON, or ZIP...",
 };
 
 const TOOL_LABELS: Record<InChatToolId, { icon: string; label: string }> = {
@@ -60,7 +61,35 @@ const TOOL_LABELS: Record<InChatToolId, { icon: string; label: string }> = {
   eval_arena: { icon: "🏆", label: "Eval Arena" },
   firewall: { icon: "🔐", label: "PII Firewall" },
   model_hub: { icon: "🚀", label: "Model Hub" },
+  file_creator: { icon: "📄", label: "File Creator" },
 };
+
+
+export function detectRequestedFileFormat(prompt: string): string | null {
+  const q = (prompt || "").toLowerCase();
+  if (/\b(pdf)\b/.test(q)) return "pdf";
+  if (/\b(docx|word\s+doc(?:ument)?|word\s+file|ms\s+word)\b/.test(q)) return "docx";
+  if (/\b(xlsx|excel(?:\s+sheet|\s+file)?|spreadsheet)\b/.test(q)) return "xlsx";
+  if (/\b(pptx|powerpoint|ppt\b|presentation\s+file|slides\s+file)\b/.test(q)) return "pptx";
+  if (/\b(csv)\b/.test(q)) return "csv";
+  if (/\b(zip(?:\s+file|\s+archive)?)\b/.test(q)) return "zip";
+  if (/\b(html\s+file|webpage\s+file|\.html)\b/.test(q)) return "html";
+  if (/\b(json\s+file|\.json)\b/.test(q)) return "json";
+  if (/\b(markdown\s+file|md\s+file|\.md|readme)\b/.test(q)) return "md";
+  if (/\b(txt|text\s+file|\.txt|notepad)\b/.test(q)) return "txt";
+  if (/\b(python\s+file|\.py\b)\b/.test(q)) return "py";
+  if (/\b(sql\s+file|\.sql\b)\b/.test(q)) return "sql";
+  return null;
+}
+
+export function isNaturalFileCreationPrompt(prompt: string): boolean {
+  const q = (prompt || "").trim().toLowerCase();
+  if (!q || /^(what\s+is|how\s+does|why\s+does|explain\s+what)\b/.test(q)) return false;
+  const fmt = detectRequestedFileFormat(q);
+  const hasVerb =
+    /\b(create|generate|make|build|export|download|downloadable|prepare|compile|convert|give\s+me|send\s+me|banao|bana\s*do|bana\s*kar|bana\s*ke|chahiye|file\s+do|pdf\s+do|docx?\s+do|excel\s+do|csv\s+do|ppt\s+do|txt\s+do|zip\s+do|as\s+a?\s*(?:pdf|docx|word|excel|xlsx|csv|txt|ppt|pptx|html|json|zip))\b/i.test(q);
+  return Boolean(fmt && hasVerb);
+}
 
 const URL_EXTRACT_RE =
   /(https?:\/\/[^\s"'<>]+|\b(?:[a-z0-9-]+\.)+(?:app|in|com|org|io|ai|dev|net)(?:\/[^\s"'<>]*)?)/i;
@@ -159,6 +188,46 @@ export function useLumoInChatTools({
       };
 
       try {
+        if (toolId === "file_creator") {
+          const fmt = detectRequestedFileFormat(cleanPrompt) || "pdf";
+          setToolStage(`Preparing ${fmt.toUpperCase()} generator…`);
+          let fileCardData: Record<string, unknown> | null = null;
+          let srcList: Array<{ title: string; url: string }> = [];
+          let streamErr = "";
+          const res = await fetch("/api/lumo/files", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+            body: JSON.stringify({ prompt: cleanPrompt || "Create a summary document.", format: fmt, model_slug: modelSlug, history: getHistory().slice(-6) }),
+            signal: ctrl.signal,
+          });
+          if (!res.ok || !res.body) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData?.detail || `File generation failed (HTTP ${res.status})`);
+          }
+          await consumeSseStream(res.body, ({ event, data }) => {
+            const str = data.trim();
+            if (!str || str === "[DONE]") return;
+            try {
+              const p = JSON.parse(str);
+              if (event === "stage" && p.stage) setToolStage(String(p.stage));
+              else if (event === "sources" && Array.isArray(p.sources)) {
+                srcList = p.sources.map((s: any) => ({ title: String(s.title || "Source"), url: String(s.url || "") }));
+                setToolStage(`Found ${srcList.length} live source(s) · Writing ${fmt.toUpperCase()}…`);
+              } else if (event === "token" && typeof p.delta === "string") appendStream(p.delta);
+              else if (event === "file_ready") fileCardData = p;
+              else if (event === "error") streamErr = String(p.error || p.code || "File error");
+            } catch {}
+          }, ctrl.signal);
+          if (!fileCardData && streamErr) throw new Error(streamErr);
+          const cardFence = fileCardData ? "```lumo-file\n" + JSON.stringify(fileCardData) + "\n```\n\n" : "";
+          const srcSection = srcList.length > 0 && !contentRef.current.includes(srcList[0].url)
+            ? "\n\n### Verified Sources\n" + srcList.map((s, i) => `${i + 1}. [${s.title}](${s.url})`).join("\n")
+            : "";
+          commitFinal(cardFence + contentRef.current.trim() + srcSection);
+          onToast(`📄 ${String((fileCardData as any)?.filename || fmt.toUpperCase())} ready to download`);
+          return;
+        }
+
         if (toolId === "deep_research") {
           const query = cleanPrompt || "Latest AI breakthroughs";
           const citations: Array<{ id: number; title: string; url: string }> = [];

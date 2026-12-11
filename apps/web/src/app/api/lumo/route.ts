@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { consumeSseStream } from "../../../lib/sse";
 import {
   ALLOWED_MODELS,
   IncomingAttachment,
@@ -11,14 +12,31 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Safe on Vercel Hobby (60s). If Vercel Pro / Fluid Compute is enabled, bump to 300.
 export const maxDuration = 60;
 
 const MAX_ATTACHMENTS_PER_REQUEST = 5;
 const MAX_PROMPT_CHARS = 32000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 45;
+const RATE_LIMIT_MAX_REQUESTS = 60;
+const COLD_START_RETRY_DELAYS_MS = [1500, 3000, 5000];
 
 const ipWindowMap = new Map<string, { count: number; resetAt: number }>();
+
+const NON_CONTENT_EVENTS = new Set([
+  "reasoning",
+  "continuation",
+  "done",
+  "pipeline_complete",
+  "pipeline_firewall",
+  "pipeline_memory",
+  "pipeline_routing",
+  "firewall",
+  "memory",
+  "router",
+  "sources",
+  "error",
+]);
 
 function makeRequestId(): string {
   return "lumo-req-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
@@ -43,24 +61,60 @@ function resolveCoreBackendUrl(): string | null {
 
 function mapThinkingLevelForBackend(rawThink: string): "fast" | "standard" | "high" {
   const t = (rawThink || "").toLowerCase();
-  if (t === "fast") return "fast";
-  if (t === "deep" || t === "high") return "high";
+  if (t === "fast" || t === "low" || t === "instant") return "fast";
+  if (t === "deep" || t === "high" || t === "max") return "high";
   return "standard";
+}
+
+function resolveMaxTokensForLength(
+  modelMaxTokens: number,
+  responseLength: ResponseLengthMode
+): number | undefined {
+  if (responseLength === "short") return Math.min(modelMaxTokens, 1024);
+  if (responseLength === "balanced") return Math.min(modelMaxTokens, 4096);
+  // "detailed" -> let backend use full model budget + seamless continuation
+  return Math.max(modelMaxTokens, 8192);
 }
 
 function sanitizeHistoryForBackend(
   rawHistory: unknown
-): Array<{ role: "user" | "assistant"; content: string }> | undefined {
-  if (!Array.isArray(rawHistory)) return undefined;
+): Array<{ role: "user" | "assistant"; content: string }> {
+  if (!Array.isArray(rawHistory)) return [];
   const cleaned: Array<{ role: "user" | "assistant"; content: string }> = [];
-  for (const item of rawHistory.slice(-20)) {
-    const role = item?.role === "assistant" ? "assistant" : item?.role === "user" ? "user" : null;
-    const content = typeof item?.content === "string" ? item.content.trim() : "";
+  for (const item of rawHistory.slice(-24)) {
+    const role =
+      item?.role === "assistant"
+        ? "assistant"
+        : item?.role === "user"
+        ? "user"
+        : null;
+    const content =
+      typeof item?.content === "string" ? item.content.trim().slice(0, 14000) : "";
     if (role && content.length > 0) {
       cleaned.push({ role, content });
     }
   }
-  return cleaned.length > 0 ? cleaned : undefined;
+  return cleaned;
+}
+
+function normalizeAttachmentsForBackend(rawAtts: IncomingAttachment[]): Array<Record<string, unknown>> {
+  return rawAtts.slice(0, MAX_ATTACHMENTS_PER_REQUEST).map((att) => {
+    const dataUrl = typeof att?.dataUrl === "string" ? att.dataUrl : "";
+    const textContent =
+      typeof att?.textContent === "string" ? att.textContent.slice(0, 16000) : "";
+    return {
+      id: att?.id || undefined,
+      name: String(att?.name || "attachment").slice(0, 180),
+      type: att?.type === "image" || dataUrl.startsWith("data:image/") ? "image" : "file",
+      mimeType: String(att?.mimeType || ""),
+      sizeBytes: Number(att?.sizeBytes || 0),
+      // Dual keys for full backward/forward compatibility with FastAPI chat_pipeline
+      dataUrl: dataUrl || undefined,
+      data_url: dataUrl || undefined,
+      textContent: textContent || undefined,
+      content: textContent || undefined,
+    };
+  });
 }
 
 function checkRateLimit(ip: string): { allowed: boolean; retryAfterSec: number; remaining: number } {
@@ -96,64 +150,79 @@ function getClientIp(req: NextRequest): string {
   return req.headers.get("x-real-ip") || "unknown";
 }
 
-async function collectSseStreamText(body: ReadableStream<Uint8Array>): Promise<string> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let carry = "";
-  let collected = "";
-  let currentEvent = "message";
+async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
+async function fetchWithColdStartRetry(
+  url: string,
+  init: RequestInit,
+  signal?: AbortSignal
+): Promise<Response> {
+  let lastResponse: Response | null = null;
+  let lastError: unknown = null;
 
-      carry += decoder.decode(value, { stream: true });
-      const lines = carry.split(/\r?\n/);
-      carry = lines.pop() ?? "";
-
-      for (const line of lines) {
-        if (!line.trim()) {
-          currentEvent = "message";
-          continue;
-        }
-        if (line.startsWith("event:")) {
-          currentEvent = line.slice(6).trim();
-          continue;
-        }
-        if (!line.startsWith("data:")) continue;
-        if (
-          currentEvent === "reasoning" ||
-          currentEvent === "continuation" ||
-          currentEvent === "done" ||
-          currentEvent === "pipeline_complete" ||
-          currentEvent === "firewall" ||
-          currentEvent === "memory" ||
-          currentEvent === "router"
-        ) {
-          continue;
-        }
-        const payload = line.slice(5).trim();
-        if (!payload || payload === "[DONE]") continue;
-        try {
-          const parsed = JSON.parse(payload);
-          const delta =
-            parsed?.choices?.[0]?.delta?.content ??
-            parsed?.delta ??
-            parsed?.content ??
-            "";
-          if (typeof delta === "string" && delta) {
-            collected += delta;
-          }
-        } catch {
-          // Ignore non-JSON heartbeat frames
-        }
+  for (let attempt = 0; attempt <= COLD_START_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      const res = await fetch(url, { ...init, signal });
+      if (res.status !== 502 && res.status !== 503 && res.status !== 504) {
+        return res;
       }
+      lastResponse = res;
+    } catch (err) {
+      if (signal?.aborted || (err as Error)?.name === "AbortError") {
+        throw err;
+      }
+      lastError = err;
     }
-  } finally {
-    reader.releaseLock();
+
+    if (attempt < COLD_START_RETRY_DELAYS_MS.length) {
+      await sleepWithAbort(COLD_START_RETRY_DELAYS_MS[attempt], signal);
+    }
   }
 
+  if (lastResponse) return lastResponse;
+  throw lastError || new Error("Core backend did not respond after retries");
+}
+
+async function collectSseStreamText(
+  body: ReadableStream<Uint8Array>,
+  signal?: AbortSignal
+): Promise<string> {
+  let collected = "";
+  await consumeSseStream(
+    body,
+    ({ event, data }) => {
+      if (NON_CONTENT_EVENTS.has(event)) return;
+      const payload = data.trim();
+      if (!payload || payload === "[DONE]") return;
+      try {
+        const parsed = JSON.parse(payload);
+        const delta =
+          parsed?.choices?.[0]?.delta?.content ??
+          parsed?.delta ??
+          parsed?.content ??
+          "";
+        if (typeof delta === "string" && delta) {
+          collected += delta;
+        }
+      } catch {
+        // Ignore non-JSON frames
+      }
+    },
+    signal
+  );
   return collected;
 }
 
@@ -174,7 +243,7 @@ export async function GET() {
 
   return NextResponse.json(
     {
-      engine: "LUMO AI Gateway v3.1 (NVIDIA Nemotron 3 Ultra 550B Backend)",
+      engine: "LUMO AI Gateway v3.2 (Unified Pipeline + Multimodal + Auto-Continuation)",
       status: securityError
         ? "SECURITY_BLOCKED"
         : ready
@@ -182,7 +251,7 @@ export async function GET() {
         : "MODEL_NOT_CONFIGURED",
       core_backend_configured: Boolean(coreBackendUrl),
       self_hosted_configured: Boolean(inferenceUrl),
-      self_hosted_image_configured: Boolean(imageUrl),
+      self_hosted_image_configured: Boolean(imageUrl || coreBackendUrl),
       capabilities: {
         streaming_sse: true,
         thinking_reasoning_stream: true,
@@ -190,7 +259,7 @@ export async function GET() {
         request_cancellation: Boolean(coreBackendUrl),
         multimodal_attachments: true,
         web_research: Boolean(coreBackendUrl),
-        image_generation: Boolean(imageUrl),
+        image_generation: Boolean(imageUrl || coreBackendUrl),
         adaptive_length: true,
         project_instructions: true,
       },
@@ -233,15 +302,11 @@ export async function DELETE(req: NextRequest) {
   const csrf = req.headers.get("x-csrf-token");
   if (csrf) forwardHeaders["x-csrf-token"] = csrf;
 
-  const cancelPath = auth
-    ? "/api/v1/ai/cancel/" + encodeURIComponent(reqId)
-    : "/api/v1/chat-pipeline/cancel/" + encodeURIComponent(reqId);
-
   try {
-    const upstream = await fetch(coreBackend + cancelPath, {
-      method: "POST",
-      headers: forwardHeaders,
-    });
+    const upstream = await fetch(
+      coreBackend + "/api/v1/chat-pipeline/cancel/" + encodeURIComponent(reqId),
+      { method: "POST", headers: forwardHeaders }
+    );
     const data = await upstream.json().catch(() => ({ request_id: reqId, cancelled: upstream.ok }));
     return NextResponse.json(data, { status: upstream.status });
   } catch {
@@ -274,15 +339,15 @@ export async function POST(req: NextRequest) {
   }
 
   const b = await req.json().catch(() => ({}));
-  const prompt = String(b?.prompt ?? "").trim().slice(0, MAX_PROMPT_CHARS);
-  const slug = normalizeModelSlug(b?.model_slug);
+  const prompt = String(b?.prompt ?? b?.message ?? "").trim().slice(0, MAX_PROMPT_CHARS);
+  const slug = normalizeModelSlug(b?.model_slug ?? b?.model);
   const think = String(b?.thinking_level ?? "standard").toLowerCase();
   const rawLength = String(b?.response_length ?? "balanced").toLowerCase();
   const responseLength: ResponseLengthMode =
     rawLength === "short" || rawLength === "detailed" ? rawLength : "balanced";
   const projectInstructions =
     typeof b?.project_instructions === "string" && b.project_instructions.trim()
-      ? b.project_instructions.trim().slice(0, 2500)
+      ? b.project_instructions.trim().slice(0, 3000)
       : undefined;
 
   const rawAtts: IncomingAttachment[] = Array.isArray(b?.attachments) ? b.attachments : [];
@@ -297,7 +362,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const history = Array.isArray(b?.history) ? b.history.slice(-20) : [];
+  const history = Array.isArray(b?.history) ? b.history.slice(-24) : [];
   const webSearch = Boolean(b?.web_search);
   const wantsStream =
     b?.stream !== false &&
@@ -324,8 +389,11 @@ export async function POST(req: NextRequest) {
 
   const resolvedThink = cfg.modes.includes(think) ? think : cfg.modes[0];
   const backendThink = mapThinkingLevelForBackend(resolvedThink);
-  const effectivePrompt = prompt || "Analyze attached file(s).";
+  const effectivePrompt = prompt || "Analyze the attached image(s) or file(s) in detail.";
+
+  // Never intercept vision/attachment prompts as image-generation requests
   const isImageGen =
+    rawAtts.length === 0 &&
     /^(?:gen[ae]r[ae]te|create|draw|make|banao|paint|render)\s+(?:an?\s+)?(?:images?|pictures?|photos?|illustrations?|logos?|wallpapers?)\b/i.test(
       effectivePrompt
     );
@@ -342,14 +410,18 @@ export async function POST(req: NextRequest) {
     const coreBackendForImg = resolveCoreBackendUrl();
     if (coreBackendForImg) {
       try {
-        const imgRes = await fetch(coreBackendForImg + "/api/v1/chat-pipeline/image", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt: effectivePrompt }),
-          signal: req.signal,
-        });
+        const imgRes = await fetchWithColdStartRetry(
+          coreBackendForImg + "/api/v1/chat-pipeline/image",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Correlation-ID": requestId },
+            body: JSON.stringify({ prompt: effectivePrompt }),
+          },
+          req.signal
+        );
         const imgData = await imgRes.json().catch(() => null);
-        if (imgRes.ok && imgData?.markdown) {
+        // Reject fake SVG placeholders when real image generation failed
+        if (imgRes.ok && imgData?.markdown && imgData?.provider !== "lumo-svg-studio") {
           const latencyMs = Date.now() - startTime;
           return NextResponse.json(
             {
@@ -369,40 +441,35 @@ export async function POST(req: NextRequest) {
           );
         }
       } catch {
-        // Fallback to self-hosted image server check below
+        // Fall through to self-hosted image server or chat pipeline
       }
     }
-    const imgUrl = resolveSelfHostedImageUrl();
-    if (!imgUrl) {
-      return NextResponse.json(
-        {
-          status: "IMAGE_MODEL_NOT_CONFIGURED",
-          detail:
-            "IMAGE_MODEL_NOT_CONFIGURED — Backend image generator unavailable.",
-          request_id: requestId,
-        },
-        { status: 503, headers: baseHeaders }
-      );
-    }
 
-    const imgMarkdown = await generateSelfHostedImage(effectivePrompt, cfg.name);
-    const latencyMs = Date.now() - startTime;
-    return NextResponse.json(
-      {
-        content: imgMarkdown,
-        model: slug,
-        thinking: resolvedThink,
-        response_length: responseLength,
-        intent: detectedIntent,
-        status: "READY",
-        metadata: {
-          request_id: requestId,
-          latency_ms: latencyMs,
-          inference: "self-hosted-image",
-        },
-      },
-      { headers: { ...baseHeaders, "X-Lumo-Latency-Ms": String(latencyMs) } }
-    );
+    const imgUrl = resolveSelfHostedImageUrl();
+    if (imgUrl) {
+      try {
+        const imgMarkdown = await generateSelfHostedImage(effectivePrompt, cfg.name);
+        const latencyMs = Date.now() - startTime;
+        return NextResponse.json(
+          {
+            content: imgMarkdown,
+            model: slug,
+            thinking: resolvedThink,
+            response_length: responseLength,
+            intent: detectedIntent,
+            status: "READY",
+            metadata: {
+              request_id: requestId,
+              latency_ms: latencyMs,
+              inference: "self-hosted-image",
+            },
+          },
+          { headers: { ...baseHeaders, "X-Lumo-Latency-Ms": String(latencyMs) } }
+        );
+      } catch {
+        // Fall through cleanly to chat pipeline instead of hard 503
+      }
+    }
   }
 
   const coreBackend = resolveCoreBackendUrl();
@@ -410,7 +477,6 @@ export async function POST(req: NextRequest) {
     const cookie = req.headers.get("cookie");
     const auth = req.headers.get("authorization");
     const csrf = req.headers.get("x-csrf-token");
-    const useAuthenticatedAi = Boolean(auth);
 
     const forwardHeaders: Record<string, string> = {
       "Content-Type": "application/json",
@@ -422,57 +488,40 @@ export async function POST(req: NextRequest) {
     if (csrf) forwardHeaders["x-csrf-token"] = csrf;
 
     const cleanHistory = sanitizeHistoryForBackend(history);
+    const normalizedAttachments = normalizeAttachmentsForBackend(rawAtts);
+    const maxTokens = resolveMaxTokensForLength(cfg.maxTokens, responseLength);
 
-    const targetPath = useAuthenticatedAi
-      ? wantsStream
-        ? "/api/v1/ai/stream"
-        : "/api/v1/ai/generate"
-      : "/api/v1/chat-pipeline/stream";
-
-    const upstreamPayload = useAuthenticatedAi
-      ? {
-          prompt: effectivePrompt,
-          model_slug: slug,
-          thinking_level: backendThink,
-          enable_thinking: true,
-          stream: wantsStream,
-          ...(cleanHistory ? { chat_history: cleanHistory } : {}),
-          ...(projectInstructions ? { system_prompt: projectInstructions } : {}),
-        }
-      : {
-          prompt: effectivePrompt.slice(0, 24000),
-          history: cleanHistory || [],
-          user_id: "guest-" + clientIp.slice(0, 32),
-          model_slug: slug,
-          thinking_level: backendThink,
-          auto_route: false,
-          firewall_enabled: true,
-          memory_enabled: true,
-        };
+    // Unified payload for BOTH guest and authenticated sessions -> always routes through chat-pipeline
+    // so attachments (vision/files), web_search, project_instructions, memory, and continuation work uniformly.
+    const upstreamPayload = {
+      prompt: effectivePrompt.slice(0, 28000),
+      history: cleanHistory,
+      user_id: typeof b?.user_id === "string" && b.user_id.trim()
+        ? b.user_id.trim().slice(0, 64)
+        : "guest-" + clientIp.slice(0, 32),
+      model_slug: slug,
+      thinking_level: backendThink,
+      response_length: responseLength,
+      max_tokens: maxTokens,
+      project_instructions: projectInstructions || null,
+      auto_route: Boolean(b?.auto_route === true),
+      firewall_enabled: b?.firewall_enabled !== false,
+      memory_enabled: b?.memory_enabled !== false,
+      attachments: normalizedAttachments,
+      web_search: webSearch,
+      temperature: typeof b?.temperature === "number" ? b.temperature : null,
+    };
 
     try {
-      let upstream: Response | null = null;
-      let lastFetchErr: unknown = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          upstream = await fetch(coreBackend + targetPath, {
-            method: "POST",
-            headers: forwardHeaders,
-            body: JSON.stringify(upstreamPayload),
-            signal: req.signal,
-          });
-          if (upstream.status !== 502 && upstream.status !== 503 && upstream.status !== 504) {
-            break;
-          }
-        } catch (fetchErr) {
-          lastFetchErr = fetchErr;
-          if (req.signal?.aborted) throw fetchErr;
-        }
-        if (attempt === 0) {
-          await new Promise((r) => setTimeout(r, 2200));
-        }
-      }
-      if (!upstream) throw lastFetchErr || new Error("Core backend did not respond");
+      const upstream = await fetchWithColdStartRetry(
+        coreBackend + "/api/v1/chat-pipeline/stream",
+        {
+          method: "POST",
+          headers: forwardHeaders,
+          body: JSON.stringify(upstreamPayload),
+        },
+        req.signal
+      );
 
       const upstreamReqId = upstream.headers.get("x-lumo-request-id") || requestId;
 
@@ -484,14 +533,15 @@ export async function POST(req: NextRequest) {
             "X-Lumo-Request-Id": upstreamReqId,
             "Content-Type": "text/event-stream; charset=utf-8",
             "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
             Connection: "keep-alive",
-            "X-Lumo-Inference": useAuthenticatedAi ? "core-backend" : "core-pipeline",
+            "X-Lumo-Inference": "core-pipeline",
           },
         });
       }
 
-      if (!wantsStream && !useAuthenticatedAi && upstream.ok && upstream.body) {
-        const collected = await collectSseStreamText(upstream.body);
+      if (!wantsStream && upstream.ok && upstream.body) {
+        const collected = await collectSseStreamText(upstream.body, req.signal);
         const latencyMs = Date.now() - startTime;
         return NextResponse.json(
           {
@@ -525,11 +575,14 @@ export async function POST(req: NextRequest) {
         headers: {
           ...baseHeaders,
           "X-Lumo-Request-Id": upstreamReqId,
-          "X-Lumo-Inference": "core-backend",
+          "X-Lumo-Inference": "core-pipeline",
           "X-Lumo-Latency-Ms": String(latencyMs),
         },
       });
     } catch (err) {
+      if ((err as Error)?.name === "AbortError") {
+        return new Response(null, { status: 499 });
+      }
       return NextResponse.json(
         {
           status: "AI_SERVICE_UNAVAILABLE",
@@ -564,13 +617,14 @@ export async function POST(req: NextRequest) {
             ...baseHeaders,
             "Content-Type": "text/event-stream; charset=utf-8",
             "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
             Connection: "keep-alive",
             "X-Lumo-Inference": "self-hosted",
           },
         });
       }
 
-      const collected = await collectSseStreamText(upstream.body);
+      const collected = await collectSseStreamText(upstream.body, req.signal);
       const latencyMs = Date.now() - startTime;
       return NextResponse.json(
         {

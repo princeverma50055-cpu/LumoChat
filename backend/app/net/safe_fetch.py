@@ -4,16 +4,21 @@ import asyncio
 import ipaddress
 import socket
 from dataclasses import dataclass
-from typing import Optional, Set
+from typing import Set
 from urllib.parse import urljoin, urlparse
 
 import httpx
 
 ALLOWED_SCHEMES: Set[str] = {"http", "https"}
-ALLOWED_CONTENT_PREFIXES = ("text/", "application/json", "application/xml", "application/xhtml+xml")
-MAX_REDIRECT_HOPS = 3
-DEFAULT_MAX_BYTES = 250_000
-DEFAULT_TIMEOUT_SECONDS = 6.0
+ALLOWED_CONTENT_PREFIXES = (
+    "text/",
+    "application/json",
+    "application/xml",
+    "application/xhtml+xml",
+)
+MAX_REDIRECT_HOPS = 5
+DEFAULT_MAX_BYTES = 350_000
+DEFAULT_TIMEOUT_SECONDS = 8.0
 
 
 class SSRFBlockedError(ValueError):
@@ -26,6 +31,11 @@ class SafeFetchResponse:
     status_code: int
     content_type: str
     text: str
+    final_url: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.final_url:
+            self.final_url = self.url
 
 
 def _is_global_ip(ip_str: str) -> bool:
@@ -64,7 +74,7 @@ def validate_and_resolve_url(url: str) -> str:
     if host.endswith((".local", ".internal", ".localhost")):
         raise SSRFBlockedError(f"Disallowed internal domain: {host!r}")
 
-    # Direct IP literal check (catches decimal/hex/IPv6/mapped forms after socket resolution too)
+    # Direct IP literal check
     try:
         ipaddress.ip_address(host)
         if not _is_global_ip(host):
@@ -95,20 +105,24 @@ async def safe_fetch_text(
     url: str,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     max_bytes: int = DEFAULT_MAX_BYTES,
-    user_agent: str = "LUMO-SafeFetch/1.0 (+https://projectxhub.in)",
+    user_agent: str = "Mozilla/5.0 (compatible; LUMO-SafeFetch/1.1; +https://projectxhub.in)",
 ) -> SafeFetchResponse:
     """
     Performs an SSRF-hardened HTTP GET:
-    - Re-validates DNS and global IP on every redirect hop (max 3 hops).
+    - Re-validates DNS and global IP on every redirect hop.
     - Streams response body with a strict byte cap.
     - Sends no cookies and permits only text/JSON/XML content types.
     """
     current_url = await asyncio.to_thread(validate_and_resolve_url, url)
 
     async with httpx.AsyncClient(
-        timeout=httpx.Timeout(timeout_seconds, connect=3.0),
+        timeout=httpx.Timeout(timeout_seconds, connect=4.0),
         follow_redirects=False,
-        headers={"User-Agent": user_agent},
+        headers={
+            "User-Agent": user_agent,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.5",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
     ) as client:
         for _hop in range(MAX_REDIRECT_HOPS + 1):
             async with client.stream("GET", current_url) as resp:
@@ -121,7 +135,9 @@ async def safe_fetch_text(
                     continue
 
                 content_type = (resp.headers.get("content-type") or "").lower()
-                if not any(content_type.startswith(p) for p in ALLOWED_CONTENT_PREFIXES):
+                if content_type and not any(
+                    content_type.startswith(p) for p in ALLOWED_CONTENT_PREFIXES
+                ):
                     raise SSRFBlockedError(f"Disallowed content-type: {content_type!r}")
 
                 chunks: list[bytes] = []
@@ -136,10 +152,12 @@ async def safe_fetch_text(
                         break
 
                 body_text = b"".join(chunks).decode("utf-8", errors="replace")
+                resolved_url = str(resp.url)
                 return SafeFetchResponse(
-                    url=str(resp.url),
+                    url=resolved_url,
+                    final_url=resolved_url,
                     status_code=resp.status_code,
-                    content_type=content_type,
+                    content_type=content_type or "text/plain",
                     text=body_text,
                 )
 

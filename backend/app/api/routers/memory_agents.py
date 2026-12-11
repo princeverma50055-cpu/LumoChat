@@ -23,7 +23,8 @@ from app.services.memory_agents_service import LumoAgentService, LumoMemoryServi
 
 router = APIRouter(tags=["LUMO MEMORY & AGENTS"])
 
-# --- LUMO MEMORY Endpoints ---
+
+# --- LUMO DB MEMORY Endpoints (non-colliding with studio /api/v1/memory/recall) ---
 @router.post("/api/v1/memory", response_model=MemoryOut, status_code=status.HTTP_201_CREATED)
 async def create_user_memory(
     payload: MemoryCreateRequest,
@@ -33,6 +34,7 @@ async def create_user_memory(
     service = LumoMemoryService(session, current_user.tenant_id, current_user.id)
     return await service.create_memory(payload)
 
+
 @router.get("/api/v1/memory", response_model=List[MemoryOut])
 async def list_user_memories(
     current_user: User = Depends(get_current_user),
@@ -40,6 +42,7 @@ async def list_user_memories(
 ) -> List[MemoryOut]:
     service = LumoMemoryService(session, current_user.tenant_id, current_user.id)
     return await service.list_memories()
+
 
 @router.patch("/api/v1/memory/{memory_id}", response_model=MemoryOut)
 async def update_user_memory(
@@ -54,6 +57,7 @@ async def update_user_memory(
     except PermissionError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
+
 @router.delete("/api/v1/memory/{memory_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user_memory(
     memory_id: UUID,
@@ -66,7 +70,9 @@ async def delete_user_memory(
     except PermissionError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
-@router.post("/api/v1/memory/recall", response_model=MemoryRecallResponse)
+
+@router.post("/api/v1/memory/semantic-recall", response_model=MemoryRecallResponse)
+@router.post("/api/v1/memory-agents/recall", response_model=MemoryRecallResponse)
 async def recall_semantic_memories(
     payload: MemoryRecallRequest,
     current_user: User = Depends(get_current_user),
@@ -74,6 +80,7 @@ async def recall_semantic_memories(
 ) -> MemoryRecallResponse:
     service = LumoMemoryService(session, current_user.tenant_id, current_user.id)
     return await service.recall(payload)
+
 
 @router.post("/api/v1/memory/auto-extract", response_model=List[MemoryOut])
 async def auto_extract_turn_memories(
@@ -83,6 +90,7 @@ async def auto_extract_turn_memories(
 ) -> List[MemoryOut]:
     service = LumoMemoryService(session, current_user.tenant_id, current_user.id)
     return await service.auto_extract_from_turn(payload.user_message)
+
 
 # --- LUMO AGENTS Endpoints ---
 @router.post("/api/v1/agents", response_model=AgentOut, status_code=status.HTTP_201_CREATED)
@@ -94,6 +102,7 @@ async def create_custom_agent(
     service = LumoAgentService(session, current_user.tenant_id, current_user.id)
     return await service.create_agent(payload)
 
+
 @router.get("/api/v1/agents", response_model=List[AgentOut])
 async def list_custom_agents(
     current_user: User = Depends(get_current_user),
@@ -101,6 +110,7 @@ async def list_custom_agents(
 ) -> List[AgentOut]:
     service = LumoAgentService(session, current_user.tenant_id, current_user.id)
     return await service.list_agents()
+
 
 @router.post(
     "/api/v1/agents/{agent_id}/runs",
@@ -118,6 +128,7 @@ async def execute_agent_goal(
         return await service.execute_agent_run(agent_id, payload)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
 
 @router.get("/api/v1/agents/{agent_id}/runs", response_model=List[AgentRunOut])
 async def list_agent_runs(

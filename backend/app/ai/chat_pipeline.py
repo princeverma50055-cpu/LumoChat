@@ -1,24 +1,31 @@
 from __future__ import annotations
-import re
 
 import asyncio
 import json
 import logging
+import os
+import re
 import time
-from typing import Any, AsyncGenerator, Dict, List, Optional
 import uuid
+from typing import Any, AsyncGenerator, Dict, List, Optional
 
-from app.ai.client import InferenceConfigurationError, ai_client
+import httpx
+
+from app.ai.client import ai_client, redact_secrets
 from app.ai.cognitive_pipeline import ThinkTagStreamFilter
 from app.ai.context_compression import estimate_messages_tokens
 from app.ai.hybrid_router import DEFAULT_TIER_PROFILES, RoutingPolicy, hybrid_router
-from app.ai.long_form import ArgonContinuationController
+from app.ai.long_form import ArgonContinuationController, has_unclosed_code_fence
 from app.ai.long_term_memory import long_term_memory
 from app.ai.prompt_firewall import FirewallPolicy, prompt_firewall
 from app.ai.registry import model_registry
 from app.core.contracts import LumoErrorCode
 
 logger = logging.getLogger("lumo.ai.chat_pipeline")
+
+DEFAULT_NVIDIA_VISION_MODEL_ID = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+STREAM_TIMEOUT = httpx.Timeout(connect=15.0, read=None, write=30.0, pool=15.0)
+_CONT_OVERLAP_BUFFER_CHARS = 220
 
 
 def normalize_thinking_level(raw: Optional[str], fallback: str = "standard") -> str:
@@ -32,12 +39,22 @@ def normalize_thinking_level(raw: Optional[str], fallback: str = "standard") -> 
     return fallback
 
 
+def normalize_response_length(raw: Optional[str]) -> str:
+    val = (raw or "balanced").strip().lower()
+    if val in ("short", "concise", "brief"):
+        return "short"
+    if val in ("detailed", "long", "comprehensive", "exhaustive"):
+        return "detailed"
+    return "balanced"
+
+
 class UnifiedChatPipeline:
     """
     End-to-End LUMO /chat Orchestrator uniting:
       1. Feature #19: Zero-Trust Prompt Firewall, DPDP/Global PII Redactor & Reversible Vault
       2. Feature #6:  Cross-Chat Long-Term Memory Recall & Background Auto-Extraction
       3. Feature #16: Smart Hybrid Auto-Router, Semantic Cache & Circuit-Breaker Failover
+      4. Shared NVIDIA Nemotron 3 Ultra Streaming + Multimodal Vision + Live Search + Auto-Continuation
     """
 
     async def _background_extract_memories(
@@ -52,6 +69,244 @@ class UnifiedChatPipeline:
         except Exception as exc:
             logger.debug("Background memory extraction skipped: %s", exc)
 
+    async def _run_live_web_search(
+        self, query: str, max_results: int = 4
+    ) -> tuple[List[Dict[str, str]], str]:
+        """Executes live web search through lumo_search_engine with honest status reporting."""
+        from app.search.engine import lumo_search_engine
+
+        try:
+            results = await asyncio.wait_for(
+                lumo_search_engine.search_and_extract(
+                    query=query[:240],
+                    max_results=max_results,
+                    fetch_pages=False,
+                ),
+                timeout=8.0,
+            )
+        except asyncio.TimeoutError:
+            logger.warning("Live web search timed out for query: %s", query[:80])
+            return [], "SEARCH_TIMEOUT"
+        except Exception as exc:
+            logger.warning("Live web search failed: %s", exc)
+            return [], "SEARCH_ERROR"
+
+        if not results:
+            status_str = "READY_EMPTY" if lumo_search_engine.searxng_url else "FALLBACK_EMPTY"
+            return [], status_str
+
+        formatted: List[Dict[str, str]] = []
+        for item in results[:max_results]:
+            title = str(getattr(item, "title", None) or (item.get("title") if isinstance(item, dict) else "Source"))
+            url = str(getattr(item, "url", None) or (item.get("url") if isinstance(item, dict) else ""))
+            snippet = str(
+                getattr(item, "snippet", None)
+                or getattr(item, "extracted_text", None)
+                or (item.get("snippet") if isinstance(item, dict) else "")
+                or ""
+            )[:500]
+            if url or snippet:
+                formatted.append({"title": title, "url": url, "snippet": snippet})
+
+        return formatted, "READY"
+
+    async def _stream_vision_turn(
+        self,
+        req_id: str,
+        model_slug: str,
+        sanitized_prompt: str,
+        image_data_urls: List[str],
+        sys_parts: List[str],
+        safe_history: List[Dict[str, str]],
+        max_tokens: int,
+    ) -> AsyncGenerator[Dict[str, Any], None]:
+        """
+        Dedicated multimodal VLM stream with transient 429/502/503/504 retries.
+        Never silently drops images to a text-only fallback.
+        """
+        vlm_model = (
+            os.getenv("NVIDIA_VISION_MODEL_ID", DEFAULT_NVIDIA_VISION_MODEL_ID).strip()
+            or DEFAULT_NVIDIA_VISION_MODEL_ID
+        )
+        backend_type = ai_client.resolve_backend_type()
+        vlm_url = ai_client._resolve_chat_completions_url(backend_type)
+        vlm_headers = ai_client._build_request_headers(backend_type, stream=True)
+        api_key_secret = ai_client._get_nvidia_api_key()
+
+        vlm_content: List[Dict[str, Any]] = [
+            {
+                "type": "text",
+                "text": (
+                    f"User Request: {sanitized_prompt}\n\n"
+                    "Carefully inspect every attached image. Read and transcribe exact visible text, "
+                    "error messages, numbers, UI elements, and code accurately. "
+                    "Answer the user's exact question directly in the user's language (English or Hinglish)."
+                ),
+            }
+        ]
+        for img_u in image_data_urls[:3]:
+            vlm_content.append({"type": "image_url", "image_url": {"url": img_u}})
+
+        vlm_messages: List[Dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": (
+                    "You are LUMO Vision AI. Inspect attached images and screenshots with 100% accuracy. "
+                    "Never claim you cannot see the image when image_url data is provided.\n\n"
+                    + "\n\n".join(sys_parts)
+                ),
+            }
+        ]
+        # Include at most 2 recent text turns for continuity without distracting from the new image
+        for h in safe_history[-2:]:
+            vlm_messages.append({"role": h["role"], "content": h["content"][:1500]})
+        vlm_messages.append({"role": "user", "content": vlm_content})
+
+        vlm_payload = {
+            "model": vlm_model,
+            "messages": vlm_messages,
+            "temperature": 0.2,
+            "max_tokens": min(max(max_tokens, 1024), 4096),
+            "stream": True,
+        }
+
+        t_vlm = time.perf_counter()
+        last_err = "Vision model returned empty output."
+        hc = ai_client._get_async_http()
+
+        for attempt in range(3):
+            collected: List[str] = []
+            think_filter = ThinkTagStreamFilter()
+            finish_reason = "stop"
+            try:
+                async with hc.stream(
+                    "POST",
+                    vlm_url,
+                    json=vlm_payload,
+                    headers=vlm_headers,
+                    timeout=STREAM_TIMEOUT,
+                ) as vresp:
+                    if vresp.status_code in (429, 502, 503, 504):
+                        body_txt = (await vresp.aread()).decode("utf-8", "ignore")[:240]
+                        last_err = redact_secrets(
+                            f"Vision model HTTP {vresp.status_code}: {body_txt}",
+                            [api_key_secret],
+                        )
+                        if attempt < 2:
+                            await asyncio.sleep(1.2 * (attempt + 1))
+                            continue
+                        break
+
+                    if vresp.status_code >= 400:
+                        body_txt = (await vresp.aread()).decode("utf-8", "ignore")[:240]
+                        last_err = redact_secrets(
+                            f"Vision model HTTP {vresp.status_code}: {body_txt}",
+                            [api_key_secret],
+                        )
+                        break
+
+                    async for vline in vresp.aiter_lines():
+                        if ai_client.is_cancelled(req_id):
+                            finish_reason = "cancelled"
+                            break
+                        if not vline or not vline.startswith("data:"):
+                            continue
+                        vds = vline[5:].strip()
+                        if vds == "[DONE]":
+                            break
+                        try:
+                            vobj = json.loads(vds)
+                            choices = vobj.get("choices") or []
+                            if not choices:
+                                continue
+                            if choices[0].get("finish_reason"):
+                                finish_reason = str(choices[0]["finish_reason"])
+                            delta_obj = choices[0].get("delta") or {}
+                            vd = delta_obj.get("content") or ""
+                            if vd:
+                                clean_vd = think_filter.feed(str(vd))
+                                if clean_vd:
+                                    collected.append(clean_vd)
+                                    yield {
+                                        "event": "token",
+                                        "data": {
+                                            "delta": clean_vd,
+                                            "model": vlm_model,
+                                            "request_id": req_id,
+                                            "part": 1,
+                                        },
+                                    }
+                        except json.JSONDecodeError:
+                            continue
+
+                    tail = think_filter.flush()
+                    if tail:
+                        collected.append(tail)
+                        yield {
+                            "event": "token",
+                            "data": {
+                                "delta": tail,
+                                "model": vlm_model,
+                                "request_id": req_id,
+                                "part": 1,
+                            },
+                        }
+
+                v_final = "".join(collected).strip()
+                if v_final:
+                    total_ms = round((time.perf_counter() - t_vlm) * 1000.0, 2)
+                    yield {
+                        "event": "pipeline_complete",
+                        "data": {
+                            "request_id": req_id,
+                            "selected_model": model_slug,
+                            "upstream_model": vlm_model,
+                            "final_text": v_final,
+                            "reasoning_chars": 0,
+                            "continuation_count": 0,
+                            "finish_reason": finish_reason,
+                            "total_latency_ms": total_ms,
+                            "cached": False,
+                        },
+                    }
+                    yield {
+                        "event": "done",
+                        "data": {
+                            "request_id": req_id,
+                            "selected_model": model_slug,
+                            "upstream_model": vlm_model,
+                            "finish_reason": finish_reason,
+                            "continuation_count": 0,
+                            "total_latency_ms": total_ms,
+                        },
+                    }
+                    return
+
+                if attempt < 2 and not ai_client.is_cancelled(req_id):
+                    await asyncio.sleep(1.0)
+                    continue
+            except asyncio.CancelledError:
+                ai_client.cancel_request(req_id)
+                raise
+            except Exception as exc:
+                last_err = redact_secrets(str(exc), [api_key_secret])
+                if attempt < 2 and not collected:
+                    await asyncio.sleep(1.2 * (attempt + 1))
+                    continue
+                break
+
+        yield {
+            "event": "error",
+            "data": {
+                "code": "VISION_UNAVAILABLE",
+                "error": (
+                    f"LUMO Vision ({vlm_model}) could not analyze the image right now. "
+                    f"Details: {last_err}"
+                ),
+                "request_id": req_id,
+            },
+        }
+
     async def stream_chat_turn(
         self,
         prompt: str,
@@ -59,6 +314,9 @@ class UnifiedChatPipeline:
         user_id: str = "default",
         model_slug: str = "auto",
         thinking_level: Optional[str] = None,
+        response_length: str = "balanced",
+        max_tokens: Optional[int] = None,
+        project_instructions: Optional[str] = None,
         auto_route: bool = True,
         routing_policy: Optional[RoutingPolicy] = None,
         firewall_enabled: bool = True,
@@ -76,6 +334,8 @@ class UnifiedChatPipeline:
         t0 = time.perf_counter()
 
         raw_prompt = (prompt or "").strip()
+        if not raw_prompt and attachments:
+            raw_prompt = "Analyze the attached image(s) or file(s) in detail."
         if not raw_prompt:
             yield {
                 "event": "error",
@@ -84,12 +344,16 @@ class UnifiedChatPipeline:
             return
 
         uid = (user_id or "default").strip() or "default"
+        clean_length = normalize_response_length(response_length)
+        clean_project_instructions = (project_instructions or "").strip()[:3000]
+        has_attachments = bool(attachments and len(attachments) > 0)
+
         safe_history = [
             {
                 "role": str(m.get("role") or "user"),
-                "content": str(m.get("content") or "").strip()[:12000],
+                "content": str(m.get("content") or "").strip()[:14000],
             }
-            for m in (history or [])[-16:]
+            for m in (history or [])[-20:]
             if str(m.get("role") or "") in ("user", "assistant")
             and str(m.get("content") or "").strip()
         ]
@@ -174,7 +438,6 @@ class UnifiedChatPipeline:
                 )
 
             if auto_extract_memory and len(sanitized_prompt) >= 12:
-                # Extract only from sanitized_prompt so vaulted PII is never persisted
                 asyncio.create_task(
                     self._background_extract_memories(uid, sanitized_prompt)
                 )
@@ -225,15 +488,21 @@ class UnifiedChatPipeline:
                     "thinking_mode": chosen_thinking,
                     "fallback_chain": fallback_chain,
                     "failover_triggered": decision.failover_triggered,
-                    "cache_hit": decision.cache_hit,
+                    "cache_hit": decision.cache_hit and not has_attachments and not web_search,
                     "cache_similarity": decision.cache_similarity,
                     "est_cost_savings_pct": decision.est_cost_savings_pct,
                     "reasons": decision.reasons,
                 },
             }
 
-            # Instant Semantic Cache Hit (only if no user-specific PII was redacted)
-            if decision.cache_hit and vault_token_count == 0 and not attachments:
+            # Semantic Cache Hit ONLY when prompt has no attachments, no web_search, no PII, and no custom project instructions
+            if (
+                decision.cache_hit
+                and vault_token_count == 0
+                and not has_attachments
+                and not web_search
+                and not clean_project_instructions
+            ):
                 cached = hybrid_router.lookup_semantic_cache(
                     sanitized_prompt, decision.policy
                 )
@@ -297,7 +566,7 @@ class UnifiedChatPipeline:
                 },
             }
 
-        # Honest Inference Readiness Gate (after Firewall + Memory + Router telemetry)
+        # Honest Inference Readiness Gate
         if not ai_client.is_configured():
             yield {
                 "event": "error",
@@ -310,6 +579,102 @@ class UnifiedChatPipeline:
                     ),
                 },
             }
+            return
+
+        # =====================================================================
+        # PARSE ATTACHMENTS (IMAGES + TEXT FILES) & LIVE WEB SEARCH ONCE
+        # =====================================================================
+        image_data_urls: List[str] = []
+        text_attachment_blocks: List[str] = []
+        for att in (attachments or [])[:5]:
+            if not isinstance(att, dict):
+                continue
+            att_name = str(att.get("name") or "attachment")
+            data_url = str(att.get("dataUrl") or att.get("data_url") or "")
+            att_text = str(
+                att.get("textContent")
+                or att.get("content")
+                or att.get("text")
+                or ""
+            )
+            if data_url.startswith("data:image/"):
+                image_data_urls.append(data_url)
+            elif att_text.strip():
+                text_attachment_blocks.append(
+                    f"[Attached File: {att_name}]\n{att_text.strip()[:12000]}"
+                )
+
+        effective_user_prompt = sanitized_prompt
+        if text_attachment_blocks:
+            effective_user_prompt = (
+                effective_user_prompt + "\n\n" + "\n\n".join(text_attachment_blocks)
+            )
+
+        web_context_block = ""
+        auto_web = bool(
+            web_search
+            or (
+                not image_data_urls
+                and re.search(
+                    r"\b(today|latest|current price|live score|news|2026|weather|stock price)\b",
+                    sanitized_prompt,
+                    re.I,
+                )
+            )
+        )
+        if auto_web:
+            web_items, search_status = await self._run_live_web_search(sanitized_prompt, max_results=4)
+            if web_items:
+                src_lines = [
+                    f"[{idx_w}] {item['title']} ({item['url']}): {item['snippet']}"
+                    for idx_w, item in enumerate(web_items, 1)
+                ]
+                web_context_block = (
+                    "LIVE WEB SEARCH RESULTS (use these up-to-date facts and cite [1], [2]):\n"
+                    + "\n".join(src_lines)
+                )
+                yield {
+                    "event": "sources",
+                    "data": {
+                        "sources": web_items,
+                        "search_status": search_status,
+                        "request_id": req_id,
+                    },
+                }
+            elif web_search:
+                yield {
+                    "event": "sources",
+                    "data": {
+                        "sources": [],
+                        "search_status": search_status,
+                        "request_id": req_id,
+                    },
+                }
+
+        # =====================================================================
+        # MULTIMODAL VISION SHORT-CIRCUIT (NEVER SILENTLY FALLS BACK TO TEXT)
+        # =====================================================================
+        if image_data_urls:
+            vision_sys_parts = [
+                f"You are LUMO Vision AI (Founder: Prince Verma, ProjectX Hub).",
+            ]
+            if clean_project_instructions:
+                vision_sys_parts.append(f"Project Instructions:\n{clean_project_instructions}")
+            if memory_prompt_block:
+                vision_sys_parts.append(memory_prompt_block)
+            if web_context_block:
+                vision_sys_parts.append(web_context_block)
+
+            async for v_evt in self._stream_vision_turn(
+                req_id=req_id,
+                model_slug=chosen_slug,
+                sanitized_prompt=effective_user_prompt,
+                image_data_urls=image_data_urls,
+                sys_parts=vision_sys_parts,
+                safe_history=safe_history,
+                max_tokens=max_tokens or 2048,
+            ):
+                yield v_evt
             return
 
         # =====================================================================
@@ -341,6 +706,8 @@ class UnifiedChatPipeline:
                 f"Thinking Mode: {chosen_thinking.upper()}.",
                 "Keep internal reasoning separate from the final answer. Match the user's language (English or Hinglish).",
             ]
+            if clean_project_instructions:
+                sys_parts.append(f"Project Instructions:\n{clean_project_instructions}")
             if vault_token_count > 0:
                 sys_parts.append(
                     "Privacy Notice: Placeholders such as <PII_EMAIL_1> or <PII_AADHAAR_1> represent redacted user data. "
@@ -351,135 +718,33 @@ class UnifiedChatPipeline:
                     "Use the following recalled cross-chat user memories when relevant without awkwardly announcing them:\n"
                     + memory_prompt_block
                 )
+            if web_context_block:
+                sys_parts.append(web_context_block)
 
-            # --- ATTACHMENTS (VISION IMAGES & TEXT FILES) + LIVE WEB SEARCH ---
-            image_data_urls: List[str] = []
-            text_attachment_blocks: List[str] = []
-            for att in (attachments or [])[:5]:
-                if not isinstance(att, dict):
-                    continue
-                att_name = str(att.get("name") or "attachment")
-                data_url = str(att.get("dataUrl") or att.get("data_url") or "")
-                att_text = str(att.get("content") or att.get("text") or "")
-                if data_url.startswith("data:image/"):
-                    image_data_urls.append(data_url)
-                elif att_text.strip():
-                    text_attachment_blocks.append(f"[Attached File: {att_name}]\n{att_text[:8000]}")
+            length_policy = {
+                "short": "LENGTH MODE (SHORT): Give a crisp, direct, complete answer without unnecessary filler.",
+                "balanced": "LENGTH MODE (BALANCED): Give a clear, thorough, well-structured complete answer.",
+                "detailed": (
+                    "LENGTH MODE (DETAILED): Deliver an exhaustive, complete, full-length response directly. "
+                    "NEVER stop early or tell the user to ask chapter-by-chapter."
+                ),
+            }[clean_length]
 
-            if text_attachment_blocks:
-                sanitized_prompt = sanitized_prompt + "\n\n" + "\n\n".join(text_attachment_blocks)
-
-            # Live Web Search when toggled ON or prompt explicitly asks for live/latest/current info
-            _auto_web = bool(
-                web_search
-                or re.search(r"\b(today|latest|current price|live score|news|2026|weather|stock price)\b", sanitized_prompt, re.I)
+            lumo_policy = (
+                "LUMO RESPONSE POLICY: Always deliver complete responses directly. "
+                "NEVER claim you lack tools or cannot finish due to token limits — "
+                "the LUMO platform handles seamless multi-part continuation automatically. "
+                + length_policy
             )
-            if _auto_web and ai_client.is_configured():
-                try:
-                    from app.search.engine import search_engine
-
-                    _web_results = await asyncio.wait_for(
-                        search_engine.search(sanitized_prompt[:240], max_results=4),
-                        timeout=4.5,
-                    )
-                    if _web_results:
-                        _src_lines = []
-                        _src_payload = []
-                        for idx_w, r_w in enumerate(_web_results, 1):
-                            title_w = getattr(r_w, "title", None) or (r_w.get("title") if isinstance(r_w, dict) else "Source")
-                            url_w = getattr(r_w, "url", None) or (r_w.get("url") if isinstance(r_w, dict) else "")
-                            snip_w = getattr(r_w, "snippet", None) or (r_w.get("snippet") if isinstance(r_w, dict) else "")
-                            _src_lines.append(f"[{idx_w}] {title_w} ({url_w}): {snip_w}")
-                            _src_payload.append({"title": title_w, "url": url_w, "snippet": snip_w})
-                        sys_parts.append("LIVE WEB SEARCH RESULTS (use these up-to-date facts and cite [1], [2]):\n" + "\n".join(_src_lines))
-                        yield {"event": "sources", "data": {"sources": _src_payload, "request_id": req_id}}
-                except Exception:
-                    pass
-
-            # Multimodal Vision Route when user attached screenshot(s)/image(s)
-            if image_data_urls and ai_client._nvidia_enabled():
-                import os as _os
-                _vlm_model = _os.getenv("NVIDIA_VISION_MODEL_ID", "nvidia/nemotron-3.5-super-vl-120b-a12b").strip()
-                _vlm_url = ai_client._resolve_chat_completions_url(ai_client.resolve_backend_type())
-                _vlm_headers = ai_client._build_request_headers(ai_client.resolve_backend_type(), stream=True)
-                _vlm_content: List[Dict[str, Any]] = [
-                    {
-                        "type": "text",
-                        "text": (
-                            f"User Request: {sanitized_prompt}\n\n"
-                            "Carefully inspect the attached image(s). Transcribe exact visible text, numbers, UI labels, "
-                            "and answer the user's exact question in the user's language (English or Hinglish). "
-                            "Ignore unrelated earlier coding conversation."
-                        ),
-                    }
-                ]
-                for _img_u in image_data_urls[:3]:
-                    _vlm_content.append({"type": "image_url", "image_url": {"url": _img_u}})
-                _vlm_payload = {
-                    "model": _vlm_model,
-                    "messages": [
-                        {"role": "system", "content": "You are LUMO Vision AI. Read images with 100% accuracy and explain clearly."},
-                        {"role": "user", "content": _vlm_content},
-                    ],
-                    "temperature": 0.2,
-                    "max_tokens": 2048,
-                    "stream": True,
-                }
-                _vlm_collected: List[str] = []
-                _t_vlm = time.perf_counter()
-                try:
-                    _hc = ai_client._get_async_http()
-                    async with _hc.stream("POST", _vlm_url, json=_vlm_payload, headers=_vlm_headers, timeout=90.0) as _vresp:
-                        if _vresp.status_code < 400:
-                            async for _vline in _vresp.aiter_lines():
-                                if not _vline or not _vline.startswith("data:"):
-                                    continue
-                                _vds = _vline[5:].strip()
-                                if _vds == "[DONE]":
-                                    break
-                                try:
-                                    _vobj = json.loads(_vds)
-                                    _vd = (((_vobj.get("choices") or [{}])[0].get("delta") or {}).get("content") or "")
-                                    if _vd:
-                                        _vlm_collected.append(_vd)
-                                        yield {"event": "token", "data": {"delta": _vd, "model": _vlm_model, "request_id": req_id, "part": 1}}
-                                except Exception:
-                                    continue
-                    _v_final = "".join(_vlm_collected).strip()
-                    if _v_final:
-                        yield {
-                            "event": "pipeline_complete",
-                            "data": {
-                                "request_id": req_id,
-                                "selected_model": model.slug,
-                                "upstream_model": _vlm_model,
-                                "final_text": _v_final,
-                                "reasoning_chars": 0,
-                                "continuation_count": 0,
-                                "finish_reason": "stop",
-                                "total_latency_ms": round((time.perf_counter() - _t_vlm) * 1000.0, 2),
-                                "cached": False,
-                            },
-                        }
-                        return
-                except Exception:
-                    pass
+            if chosen_thinking == "fast":
+                lumo_policy += " FAST MODE: Reply immediately, clearly, and directly with zero preamble."
+            sys_parts.append(lumo_policy)
 
             base_messages: List[Dict[str, str]] = [
                 {"role": "system", "content": "\n\n".join(sys_parts)}
             ]
-            _lumo_policy = (
-                "\n\nLUMO RESPONSE POLICY: Always deliver complete, full-length responses directly. "
-                "NEVER claim you lack tools, internet access, image generation, or cannot write long code/stories due to token limits. "
-                "or telling the user to ask chapter-by-chapter unless they explicitly request it. "
-                "Write the full content immediately; the LUMO platform automatically handles seamless multi-part continuation."
-            )
-            if chosen_thinking == "fast":
-                _lumo_policy += " FAST MODE: Reply immediately, clearly, and directly with zero preamble."
-            if base_messages and base_messages[0].get("role") == "system":
-                base_messages[0]["content"] = base_messages[0].get("content", "") + _lumo_policy
             base_messages.extend(safe_history)
-            base_messages.append({"role": "user", "content": sanitized_prompt})
+            base_messages.append({"role": "user", "content": effective_user_prompt})
 
             resolved_temp = (
                 float(temperature)
@@ -487,13 +752,26 @@ class UnifiedChatPipeline:
                 else float(getattr(model, "default_temperature", 1.0))
             )
             resolved_top_p = float(getattr(model, "default_top_p", 0.95))
-            enable_thinking = False if chosen_thinking == "fast" else bool(getattr(model, "enable_thinking", True))
-            token_budget = model.resolve_max_tokens(None)
+            enable_thinking = (
+                False if chosen_thinking == "fast" else bool(getattr(model, "enable_thinking", True))
+            )
+
+            # Respect explicit max_tokens and response_length budget
+            requested_budget = max_tokens
+            if requested_budget is None and clean_length == "short":
+                requested_budget = 1024
+            token_budget = model.resolve_max_tokens(requested_budget)
+
             supports_argon_cont = bool(getattr(model, "supports_chunk_continuation", False))
-            _tier_cont_map = {"lumo-lite": 2, "lumo-pro": 4, "lumo-pro-ultra": 6, "lumo-argon-ultra": 12}
+            tier_cont_map = {
+                "lumo-lite": 2,
+                "lumo-pro": 4,
+                "lumo-pro-ultra": 6,
+                "lumo-argon-ultra": 12,
+            }
             cont_ctrl = ArgonContinuationController(
                 context_window_tokens=model.context_window,
-                max_continuations=_tier_cont_map.get(getattr(model, "slug", ""), 6),
+                max_continuations=tier_cont_map.get(getattr(model, "slug", ""), 6),
             )
 
             collected: List[str] = []
@@ -509,7 +787,10 @@ class UnifiedChatPipeline:
                 while True:
                     think_filter = ThinkTagStreamFilter()
                     part_buf: List[str] = []
+                    overlap_buf: List[str] = []
+                    overlap_flushed = part_idx == 0
                     part_finish = "stop"
+                    prior_text_snapshot = "".join(collected) if part_idx > 0 else ""
 
                     async for evt in ai_client.stream_chat_events(
                         model_config=model,
@@ -538,19 +819,43 @@ class UnifiedChatPipeline:
                             raw_delta = str(evt.get("delta") or "")
                             if raw_delta:
                                 clean_delta = think_filter.feed(raw_delta)
-                                if clean_delta:
-                                    part_buf.append(clean_delta)
-                                    if part_idx == 0:
-                                        collected.append(clean_delta)
-                                        yield {
-                                            "event": "token",
-                                            "data": {
-                                                "delta": clean_delta,
-                                                "model": model.slug,
-                                                "request_id": req_id,
-                                                "part": part_idx + 1,
-                                            },
-                                        }
+                                if not clean_delta:
+                                    continue
+                                part_buf.append(clean_delta)
+
+                                if overlap_flushed:
+                                    collected.append(clean_delta)
+                                    yield {
+                                        "event": "token",
+                                        "data": {
+                                            "delta": clean_delta,
+                                            "model": model.slug,
+                                            "request_id": req_id,
+                                            "part": part_idx + 1,
+                                        },
+                                    }
+                                else:
+                                    # Buffer only the first ~220 chars of a continuation part to trim overlap,
+                                    # then stream live token-by-token with zero perceived freeze.
+                                    overlap_buf.append(clean_delta)
+                                    joined_lead = "".join(overlap_buf)
+                                    if len(joined_lead) >= _CONT_OVERLAP_BUFFER_CHARS:
+                                        sanitized_lead = cont_ctrl.sanitize_next_part(
+                                            prior_text_snapshot, joined_lead
+                                        )
+                                        overlap_flushed = True
+                                        overlap_buf.clear()
+                                        if sanitized_lead:
+                                            collected.append(sanitized_lead)
+                                            yield {
+                                                "event": "token",
+                                                "data": {
+                                                    "delta": sanitized_lead,
+                                                    "model": model.slug,
+                                                    "request_id": req_id,
+                                                    "part": part_idx + 1,
+                                                },
+                                            }
                         elif etype == "finish":
                             part_finish = str(evt.get("finish_reason") or "stop")
                             upstream_model = str(evt.get("upstream_model") or upstream_model)
@@ -558,7 +863,7 @@ class UnifiedChatPipeline:
                     tail = think_filter.flush()
                     if tail:
                         part_buf.append(tail)
-                        if part_idx == 0:
+                        if overlap_flushed:
                             collected.append(tail)
                             yield {
                                 "event": "token",
@@ -569,23 +874,30 @@ class UnifiedChatPipeline:
                                     "part": part_idx + 1,
                                 },
                             }
+                        else:
+                            overlap_buf.append(tail)
 
-                    finish_reason = part_finish
-                    if part_idx == 0:
-                        part_text = "".join(part_buf)
-                    else:
-                        part_text = cont_ctrl.sanitize_next_part("".join(collected), "".join(part_buf))
-                        if part_text:
-                            collected.append(part_text)
+                    if not overlap_flushed and overlap_buf:
+                        sanitized_lead = cont_ctrl.sanitize_next_part(
+                            prior_text_snapshot, "".join(overlap_buf)
+                        )
+                        overlap_flushed = True
+                        overlap_buf.clear()
+                        if sanitized_lead:
+                            collected.append(sanitized_lead)
                             yield {
                                 "event": "token",
                                 "data": {
-                                    "delta": part_text,
+                                    "delta": sanitized_lead,
                                     "model": model.slug,
                                     "request_id": req_id,
                                     "part": part_idx + 1,
                                 },
                             }
+
+                    finish_reason = part_finish
+                    part_text = "".join(part_buf)
+                    accumulated_now = "".join(collected)
 
                     if not supports_argon_cont:
                         break
@@ -594,6 +906,7 @@ class UnifiedChatPipeline:
                         continuation_index=continuation_count,
                         last_part_chars=len(part_text.strip()),
                         cancelled=ai_client.is_cancelled(req_id),
+                        accumulated_text=accumulated_now,
                     )
                     if not should_cont:
                         if next_status in ("continuation_limit", "cancelled"):
@@ -602,6 +915,11 @@ class UnifiedChatPipeline:
 
                     continuation_count += 1
                     part_idx += 1
+                    cont_reason = (
+                        "unclosed_code_fence"
+                        if finish_reason != "length" and has_unclosed_code_fence(accumulated_now)
+                        else "length_truncated"
+                    )
                     yield {
                         "event": "continuation",
                         "data": {
@@ -609,12 +927,12 @@ class UnifiedChatPipeline:
                             "model": model.slug,
                             "part": part_idx + 1,
                             "max_parts": cont_ctrl.max_continuations + 1,
-                            "reason": "length_truncated",
+                            "reason": cont_reason,
                         },
                     }
                     current_messages = cont_ctrl.build_continuation_messages(
                         base_messages=base_messages,
-                        accumulated_text="".join(collected),
+                        accumulated_text=accumulated_now,
                         part_number=part_idx + 1,
                     )
 
@@ -642,7 +960,14 @@ class UnifiedChatPipeline:
                     except KeyError:
                         pass
 
-                if use_auto and vault_token_count == 0 and raw_assistant_text:
+                if (
+                    use_auto
+                    and vault_token_count == 0
+                    and not has_attachments
+                    and not web_search
+                    and not clean_project_instructions
+                    and raw_assistant_text
+                ):
                     active_pol = routing_policy or hybrid_router.default_policy
                     hybrid_router.store_semantic_cache(
                         sanitized_prompt, active_pol, model.slug, raw_assistant_text
@@ -683,12 +1008,45 @@ class UnifiedChatPipeline:
                 ai_client.cancel_request(req_id)
                 raise
             except Exception as exc:
-                last_err = str(exc)
+                last_err = redact_secrets(str(exc), [ai_client._get_nvidia_api_key()])
                 if cb:
                     cb.record_failure(last_err)
                 logger.warning(
                     "Unified chat pipeline failed on '%s': %s", candidate_slug, last_err
                 )
+                # If partial tokens were already streamed to client, do NOT retry another model over them
+                if collected:
+                    total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                    partial_txt = "".join(collected).strip()
+                    yield {
+                        "event": "pipeline_complete",
+                        "data": {
+                            "request_id": req_id,
+                            "selected_model": model.slug,
+                            "upstream_model": upstream_model,
+                            "thinking_mode": chosen_thinking,
+                            "cached": False,
+                            "failover_used": attempt_idx > 0,
+                            "tokens_restored": 0,
+                            "reasoning_chars": len("".join(reasoning_collected)),
+                            "continuation_count": continuation_count,
+                            "finish_reason": "truncated",
+                            "final_text": partial_txt,
+                            "total_latency_ms": total_ms,
+                        },
+                    }
+                    yield {
+                        "event": "done",
+                        "data": {
+                            "request_id": req_id,
+                            "selected_model": model.slug,
+                            "upstream_model": upstream_model,
+                            "finish_reason": "truncated",
+                            "continuation_count": continuation_count,
+                            "total_latency_ms": total_ms,
+                        },
+                    }
+                    return
                 continue
 
         yield {

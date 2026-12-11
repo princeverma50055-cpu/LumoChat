@@ -12,6 +12,12 @@ import {
   ResponseLengthMode,
   useLumoChat,
 } from "../../hooks/useLumoChat";
+import {
+  compressImageFileToDataUrl,
+  LiveVoiceLang,
+  LiveVoicePersonaId,
+  useLumoLiveVoice,
+} from "../../hooks/useLumoLiveVoice";
 import { BranchSelector } from "./BranchSelector";
 
 // All 20 LUMO Studio Feature Panels
@@ -41,7 +47,6 @@ import { ModelHubPanel } from "./ModelHubPanel";
    ============================================================================ */
 
 type VoiceTypingStage = "idle" | "recording" | "preview";
-type VoiceOrbState = "idle" | "listening" | "processing" | "speaking" | "paused" | "error";
 
 type StudioToolId =
   | "deep_research"
@@ -141,7 +146,6 @@ const FENCE_SPLIT_RE = new RegExp(
   "(" + CODE_FENCE + "[\\s\\S]*?" + CODE_FENCE + "|" + CODE_FENCE + "[\\s\\S]*$)",
   "g"
 );
-const FENCE_STRIP_RE = new RegExp(CODE_FENCE + "[\\s\\S]*?" + CODE_FENCE, "g");
 const INLINE_MD_RE = new RegExp(
   "(\u0060[^\u0060]+\u0060|\\*\\*[^*]+\\*\\*|\\*[^*]+\\*|\\[[^\\]]+\\]\\(https?:\\/\\/[^)]+\\))",
   "g"
@@ -166,7 +170,7 @@ const STUDIO_TOOLS: StudioToolMeta[] = [
   // Group 3: Code, Multimodal & Data (11-15)
   { id: "canvas", num: 11, icon: "🎨", label: "Live Canvas", shortDesc: "Sandboxed HTML/SVG/Mermaid/React preview", category: "studio" },
   { id: "repo_analyzer", num: 12, icon: "🔍", label: "Repo Analyzer", shortDesc: "GitHub tree indexer, bug scan & PR patches", category: "studio" },
-  { id: "voice_mode", num: 13, icon: "🎙️", label: "Pro Voice Mode", shortDesc: "English/Hinglish Whisper+Kokoro voice studio", category: "studio" },
+  { id: "voice_mode", num: 13, icon: "🎙️", label: "Pro Voice Mode", shortDesc: "Realistic Hindi/Hinglish/EN neural voice studio", category: "studio" },
   { id: "vision_debug", num: 14, icon: "👁️", label: "Vision Debugger", shortDesc: "Ctrl+V error screenshot fixer & UI-to-code", category: "studio" },
   { id: "data_analyst", num: 15, icon: "📊", label: "Data Analyst", shortDesc: "CSV/Excel/JSON charts & Python sandbox", category: "studio" },
 
@@ -174,7 +178,7 @@ const STUDIO_TOOLS: StudioToolMeta[] = [
   { id: "hybrid_router", num: 16, icon: "🧭", label: "Auto-Router", shortDesc: "Complexity classifier, cache & circuit breaker", category: "trust" },
   { id: "hallucination", num: 17, icon: "🛡️", label: "Fact Checker", shortDesc: "Claim-by-claim NLI grounding & auto-rewrite", category: "trust" },
   { id: "eval_arena", num: 18, icon: "🏆", label: "Eval Arena", shortDesc: "Side-by-side LLM battle, Blind ELO & rubrics", category: "trust" },
-  { id: "firewall", num: 19, icon: "🔐", label: "PII Firewall", shortDesc: "DPDP Aadhaar/PAN/UPI vault & injection guard", category: "trust" },
+  { id: "firewall", num: 19, icon: "🔐", label: "PII Firewall", shortDesc: "DPDP PII vault & prompt injection guard", category: "trust" },
   { id: "model_hub", num: 20, icon: "🚀", label: "Model Hub", shortDesc: "VRAM calculator & 1-click GPU cluster deploy", category: "trust" },
 ];
 
@@ -194,49 +198,49 @@ const QUICK_SLASH_COMMANDS = [
   { cmd: "/pitch", hint: "10-slide startup pitch blueprint" },
 ];
 
-// Shared NVIDIA Nemotron 3 Ultra 550B across all 4 LUMO tiers (backend-routed; zero keys in browser)
+// Shared NVIDIA Nemotron 3 Ultra 550B across all 4 LUMO tiers (aligned with backend registry.py)
 const DEFAULT_LUMO_MODELS: LumoModelCard[] = [
   {
     id: "lumo-lite",
     displayName: "LUMO Lite",
-    badge: "Fast • 512 tok",
-    description: "Fast, concise responses for basic coding and everyday questions (max 512 tokens, ~60 lines).",
+    badge: "Fast • 4K tok",
+    description: "Fast, concise responses for everyday questions, voice talk, and quick coding (up to 4K tokens).",
     contextWindow: "128K context",
-    maxOutputTokens: 512,
+    maxOutputTokens: 4096,
     allowedThinkingModes: ["fast", "standard"],
     available: true,
     primaryProvider: "NVIDIA NIM (Backend)",
     primaryModel: "nvidia/nemotron-3-ultra-550b-a55b",
-    fallbackChain: "Max 512 output tokens • ~60 code lines target",
-    strengths: "Fast everyday Q&A & quick snippets",
+    fallbackChain: "Up to 4,096 output tokens + auto-continuation",
+    strengths: "Fast everyday Q&A, voice & quick snippets",
   },
   {
     id: "lumo-pro",
     displayName: "LUMO Pro",
-    badge: "Balanced • 4K tok",
-    description: "Advanced coding, debugging, explanations, and longer reasoning (max 4,096 tokens, ~1,500 lines).",
+    badge: "Balanced • 16K tok",
+    description: "Advanced coding, debugging, vision analysis, and full-length answers (up to 16K tokens).",
     contextWindow: "128K context",
-    maxOutputTokens: 4096,
+    maxOutputTokens: 16384,
     allowedThinkingModes: ["fast", "standard", "high"],
     available: true,
     primaryProvider: "NVIDIA NIM (Backend)",
     primaryModel: "nvidia/nemotron-3-ultra-550b-a55b",
-    fallbackChain: "Max 4,096 output tokens • ~1,500 code lines target",
-    strengths: "Advanced coding, debugging & explanations",
+    fallbackChain: "Up to 16,384 output tokens + seamless continuation",
+    strengths: "Advanced coding, vision & explanations",
   },
   {
     id: "lumo-pro-ultra",
     displayName: "LUMO Pro Ultra",
-    badge: "Deep • 16K tok",
-    description: "Complex programming, multi-step reasoning, and large code generation (max 16,384 tokens, ~5,000 lines).",
+    badge: "Deep • 32K tok",
+    description: "Complex programming, deep reasoning, and large multi-file generation (up to 32K tokens).",
     contextWindow: "128K context",
-    maxOutputTokens: 16384,
+    maxOutputTokens: 32768,
     allowedThinkingModes: ["standard", "high"],
     available: true,
     primaryProvider: "NVIDIA NIM (Backend)",
     primaryModel: "nvidia/nemotron-3-ultra-550b-a55b",
-    fallbackChain: "Max 16,384 output tokens • ~5,000 code lines target",
-    strengths: "Complex programming & multi-step reasoning",
+    fallbackChain: "Up to 32,768 output tokens + multi-part continuation",
+    strengths: "Complex programming & deep reasoning",
   },
   {
     id: "lumo-argon-ultra",
@@ -249,7 +253,7 @@ const DEFAULT_LUMO_MODELS: LumoModelCard[] = [
     available: true,
     primaryProvider: "NVIDIA NIM (Backend)",
     primaryModel: "nvidia/nemotron-3-ultra-550b-a55b",
-    fallbackChain: "Provider max capacity + controlled multi-turn continuation",
+    fallbackChain: "Provider max capacity + up to 12 seamless continuations",
     strengths: "Very large codegen & exhaustive long-form",
   },
 ];
@@ -377,12 +381,10 @@ function buildInteractivePoll(
     );
   if (!isDecisionPrompt) return null;
 
-  // Try extracting explicit "X vs Y" subjects from the user prompt
   const vsMatch = userPrompt.match(
     /([A-Za-z0-9.+#\- ]{2,34}?)\s+(?:vs\.?|versus|or|ya)\s+([A-Za-z0-9.+#\- ]{2,34})/i
   );
 
-  // Try extracting numbered or lettered headings from the reply
   const optionMatches = Array.from(
     assistantReply.matchAll(
       /(?:^|\n)\s*(?:\*\*)?(?:Option\s*[A-C1-3]|Approach\s*[1-3]|[1-3]\.)\s*[:\-)]?\s*([^\n*]{4,60})/gi
@@ -1127,7 +1129,7 @@ export const LumoChatWorkspace: React.FC<{
   const [activeVisualTheme, setActiveVisualTheme] = useState<VisualTheme>("default");
   const [composerFocused, setComposerFocused] = useState(false);
 
-  // Active Composer Feature Pill (e.g. Canvas ×) & 20-Tool Studio Drawer
+  // Active Composer Feature Pill & 20-Tool Studio Drawer
   const [pinnedFeature, setPinnedFeature] = useState<StudioToolId | null>(null);
   const [toolsDrawerOpen, setToolsDrawerOpen] = useState(false);
   const [toolsFilter, setToolsFilter] = useState("");
@@ -1155,18 +1157,12 @@ export const LumoChatWorkspace: React.FC<{
   const [editingText, setEditingText] = useState("");
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
-  // Voice Typing (3-Stage) & Live Voice Talk State
+  // Voice Typing (3-Stage) State
   const [voiceStage, setVoiceStage] = useState<VoiceTypingStage>("idle");
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [waveformBars, setWaveformBars] = useState<number[]>(Array(20).fill(14));
   const [transcriptPreview, setTranscriptPreview] = useState("");
   const [voiceError, setVoiceError] = useState<string | null>(null);
-
-  const [voiceTalkOpen, setVoiceTalkOpen] = useState(false);
-  const [voiceOrbState, setVoiceOrbState] = useState<VoiceOrbState>("idle");
-  const [voiceTalkCaption, setVoiceTalkCaption] = useState("Tap the orb to start talking with LUMO");
-  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
-  const [ttsRate] = useState(1.0);
 
   // Refs
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -1178,7 +1174,6 @@ export const LumoChatWorkspace: React.FC<{
   const rafRef = useRef<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recognitionRef = useRef<any>(null);
-  const voiceTalkActiveRef = useRef<boolean>(false);
 
   const {
     activeBranch,
@@ -1216,6 +1211,32 @@ export const LumoChatWorkspace: React.FC<{
     savePrompt,
     saveResponse,
   } = useLumoChat({ conversationId, initialMessages });
+
+  // Dedicated Neural Live Voice & Read-Aloud Hook
+  const {
+    voiceTalkOpen,
+    setVoiceTalkOpen,
+    voiceOrbState,
+    voiceTalkCaption,
+    voicePersona,
+    setVoicePersona,
+    voiceLang,
+    setVoiceLang,
+    speakingMsgId,
+    liveBars,
+    startLiveVoiceTurn,
+    bargeInOrToggleOrb,
+    closeVoiceTalk,
+    speakMessage: speakText,
+    stopSpeaking,
+  } = useLumoLiveVoice({
+    modelSlug,
+    historyProvider: () =>
+      activeBranch.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+    onTurnCompleted: (userText, assistantText) => {
+      injectChatExchange(userText, assistantText, modelSlug);
+    },
+  });
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1282,7 +1303,6 @@ export const LumoChatWorkspace: React.FC<{
 
   useEffect(() => {
     return () => {
-      voiceTalkActiveRef.current = false;
       cleanupAudio();
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
@@ -1327,7 +1347,6 @@ export const LumoChatWorkspace: React.FC<{
     }
   };
 
-
   // Unified Chat-First Bridge: any Studio panel action posts directly into main chat & closes modal
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1345,199 +1364,6 @@ export const LumoChatWorkspace: React.FC<{
     window.addEventListener("lumo:chat-result", onStudioResult as EventListener);
     return () => window.removeEventListener("lumo:chat-result", onStudioResult as EventListener);
   }, [injectChatExchange, modelSlug, showToast]);
-
-  /* ---------------- SPEAK TEXT ALOUD (TTS) ---------------- */
-  const speakText = useCallback(
-    (text: string, msgId?: string, onDone?: () => void) => {
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-        onDone?.();
-        return;
-      }
-      window.speechSynthesis.cancel();
-      const clean = text
-        .replace(FENCE_STRIP_RE, " Code block omitted. ")
-        .replace(/[#*_\u0060>]/g, "")
-        .slice(0, 1200)
-        .trim();
-      if (!clean) {
-        onDone?.();
-        return;
-      }
-      let finished = false;
-      const finishOnce = () => {
-        if (finished) return;
-        finished = true;
-        setSpeakingMsgId(null);
-        setVoiceOrbState("idle");
-        onDone?.();
-      };
-      const utter = new SpeechSynthesisUtterance(clean);
-      utter.lang = "en-IN";
-      utter.rate = ttsRate;
-      utter.onstart = () => {
-        if (msgId) setSpeakingMsgId(msgId);
-        setVoiceOrbState("speaking");
-      };
-      utter.onend = finishOnce;
-      utter.onerror = finishOnce;
-      // Android Chrome needs a short tick after cancel() before speak()
-      setTimeout(() => {
-        try {
-          window.speechSynthesis.resume?.();
-          window.speechSynthesis.speak(utter);
-        } catch {
-          finishOnce();
-        }
-      }, 80);
-    },
-    [ttsRate]
-  );
-
-  const stopSpeaking = useCallback(() => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setSpeakingMsgId(null);
-    setVoiceOrbState("idle");
-  }, []);
-
-  /* ---------------- HANDS-FREE LIVE VOICE TALK ---------------- */
-  const startLiveVoiceTurn = useCallback(async () => {
-    setVoiceError(null);
-    const SpeechRec =
-      typeof window !== "undefined" &&
-      ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
-
-    if (!SpeechRec) {
-      setVoiceOrbState("error");
-      setVoiceTalkCaption("Speech recognition is not supported in this browser. Try Chrome.");
-      return;
-    }
-
-    stopSpeaking();
-    cleanupAudio();
-    voiceTalkActiveRef.current = true;
-    setVoiceOrbState("listening");
-    setVoiceTalkCaption("Listening… speak clearly now");
-
-    // Unlock browser TTS inside user tap gesture so mobile Chrome speaks the reply reliably
-    try {
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        const unlock = new SpeechSynthesisUtterance("");
-        unlock.volume = 0;
-        window.speechSynthesis.speak(unlock);
-      }
-    } catch {
-      // Non-fatal
-    }
-
-    // Synthetic animated waveform bars (avoids getUserMedia mic hardware lock on Android Chrome)
-    let waveTick = 0;
-    const animateWave = () => {
-      if (!voiceTalkActiveRef.current) return;
-      waveTick += 0.2;
-      const bars: number[] = [];
-      for (let b = 0; b < 20; b++) {
-        bars.push(Math.round(24 + Math.abs(Math.sin(waveTick + b * 0.45)) * 68));
-      }
-      setWaveformBars(bars);
-      rafRef.current = requestAnimationFrame(animateWave);
-    };
-    animateWave();
-
-    const rec = new SpeechRec();
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.lang = "en-IN";
-    let finalSpoken = "";
-    let lastInterim = "";
-    let handledEnd = false;
-
-    rec.onresult = (event: any) => {
-      let interim = "";
-      for (let i = 0; i < event.results.length; i++) {
-        const t = event.results[i][0]?.transcript || "";
-        if (event.results[i].isFinal) finalSpoken += t + " ";
-        else interim += t;
-      }
-      if (interim.trim()) lastInterim = interim.trim();
-      const display = (finalSpoken + interim).trim();
-      if (display) setVoiceTalkCaption(`“${display}”`);
-    };
-
-    rec.onerror = (ev: any) => {
-      const errCode = String(ev?.error || "unknown");
-      cleanupAudio();
-      if (errCode === "not-allowed" || errCode === "service-not-allowed") {
-        setVoiceOrbState("error");
-        setVoiceTalkCaption("Microphone permission denied. Allow mic in browser settings.");
-        voiceTalkActiveRef.current = false;
-        return;
-      }
-      if (voiceTalkActiveRef.current && (errCode === "no-speech" || errCode === "aborted")) {
-        setVoiceTalkCaption("Listening... speak anytime");
-        setTimeout(() => {
-          if (voiceTalkActiveRef.current) void startLiveVoiceTurn();
-        }, 450);
-        return;
-      }
-      setVoiceOrbState("idle");
-      setVoiceTalkCaption("Mic paused — tap the orb to speak again");
-    };
-
-    rec.onend = async () => {
-      if (handledEnd) return;
-      handledEnd = true;
-      cleanupAudio();
-      const spoken = (finalSpoken.trim() || lastInterim.trim());
-      if (!voiceTalkActiveRef.current) {
-        setVoiceOrbState("idle");
-        setVoiceTalkCaption("Tap the orb to speak");
-        return;
-      }
-      if (!spoken) {
-        setVoiceTalkCaption("Listening... speak anytime");
-        setTimeout(() => {
-          if (voiceTalkActiveRef.current) void startLiveVoiceTurn();
-        }, 450);
-        return;
-      }
-      setVoiceOrbState("processing");
-      setVoiceTalkCaption(`You: “${spoken}” — LUMO is replying…`);
-      const reply = await sendMessage(spoken, "lumo-lite", "fast", [], webSearch, "short");
-      if (reply && voiceTalkActiveRef.current) {
-        const cleanReply = reply.replace(/[#*_\u0060]/g, "").trim();
-        setVoiceTalkCaption(cleanReply.length > 180 ? `${cleanReply.slice(0, 180)}…` : cleanReply);
-        speakText(cleanReply, undefined, () => {
-          if (voiceTalkActiveRef.current) {
-            setTimeout(() => {
-              if (voiceTalkActiveRef.current) void startLiveVoiceTurn();
-            }, 350);
-          }
-        });
-      } else {
-        setVoiceOrbState("idle");
-        setVoiceTalkCaption("Tap the orb to speak");
-      }
-    };
-
-    recognitionRef.current = rec;
-    try {
-      rec.start();
-    } catch {
-      cleanupAudio();
-      setVoiceOrbState("idle");
-      setVoiceTalkCaption("Tap the orb to start speaking");
-    }
-  }, [cleanupAudio, sendMessage, speakText, stopSpeaking, webSearch]);
-
-  const closeVoiceTalk = () => {
-    voiceTalkActiveRef.current = false;
-    cleanupAudio();
-    stopSpeaking();
-    setVoiceTalkOpen(false);
-    setVoiceOrbState("idle");
-  };
 
   /* ---------------- 3-STAGE VOICE TYPING ---------------- */
   const startVoiceTyping = async () => {
@@ -1605,34 +1431,57 @@ export const LumoChatWorkspace: React.FC<{
     setRecordingSeconds(0);
   };
 
-  const handleFilesPicked = (files: FileList | null, forceType?: "image" | "file") => {
+  /* ---------------- ATTACHMENT PICKER WITH CLIENT-SIDE IMAGE COMPRESSION ---------------- */
+  const handleFilesPicked = async (
+    files: FileList | File[] | null,
+    forceType?: "image" | "file"
+  ) => {
     if (!files || !files.length) return;
-    Array.from(files).forEach((f) => {
+    setPlusOpen(false);
+    const list = Array.isArray(files) ? files : Array.from(files);
+
+    for (const f of list) {
       if (f.size > MAX_FILE_SIZE_BYTES) {
         showToast(`${f.name} exceeds 15 MB`);
-        return;
+        continue;
       }
       const isImg = forceType === "image" || f.type.startsWith("image/");
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = String(reader.result || "");
-        setAttachments((p) => [
-          ...p,
-          {
-            id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            name: f.name,
-            type: isImg ? "image" : "file",
-            mimeType: f.type || "application/octet-stream",
-            sizeBytes: f.size,
-            dataUrl: isImg ? res : undefined,
-            textContent: !isImg ? res.slice(0, 8000) : undefined,
-          },
-        ]);
-      };
-      if (isImg) reader.readAsDataURL(f);
-      else reader.readAsText(f);
-    });
-    setPlusOpen(false);
+      if (isImg) {
+        try {
+          const { dataUrl, mimeType, sizeBytes } = await compressImageFileToDataUrl(f);
+          setAttachments((p) => [
+            ...p,
+            {
+              id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name: f.name,
+              type: "image",
+              mimeType,
+              sizeBytes,
+              dataUrl,
+            },
+          ]);
+        } catch {
+          showToast(`Could not process image ${f.name}`);
+        }
+      } else {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const res = String(reader.result || "");
+          setAttachments((p) => [
+            ...p,
+            {
+              id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name: f.name,
+              type: "file",
+              mimeType: f.type || "application/octet-stream",
+              sizeBytes: f.size,
+              textContent: res.slice(0, 14000),
+            },
+          ]);
+        };
+        reader.readAsText(f);
+      }
+    }
   };
 
   /* ---------------- WIRED 3-STAGE PRE-SEND PIPELINE + AUTO-APPLY ---------------- */
@@ -1671,11 +1520,10 @@ export const LumoChatWorkspace: React.FC<{
       if (pinnedMeta) badge.autoAppliedFeature = `${pinnedMeta.icon} ${pinnedMeta.label}`;
     }
 
-    // Stage 1: Feature #19 — Zero-Trust PII Firewall & Injection Guard
     setPipelinePhaseIdx(0);
     // Backend /api/v1/chat-pipeline/stream runs Firewall & Memory natively in 1 round-trip.
     const _useBackendUnifiedPipeline = true;
-    if (!_useBackendUnifiedPipeline && (firewallEnabled && promptToSend)) {
+    if (!_useBackendUnifiedPipeline && firewallEnabled && promptToSend) {
       try {
         const fwRes = await fetch("/api/lumo/firewall", {
           method: "POST",
@@ -1707,7 +1555,6 @@ export const LumoChatWorkspace: React.FC<{
       }
     }
 
-    // Stage 2 (Memory) & Stage 3 (Hybrid Auto-Router)
     setPipelinePhaseIdx(1);
     const parallelTasks: Promise<void>[] = [];
 
@@ -1844,11 +1691,11 @@ export const LumoChatWorkspace: React.FC<{
           injectChatExchange(
             promptToSend,
             `### Task Successfully Scheduled\n\nAapka task **LUMO Background Scheduler** mein save aur active kar diya gaya hai:\n\n` +
-            `- **Task:** ${promptToSend}\n` +
-            `- **Schedule Interval:** Every **${Math.max(5, Math.min(10080, intervalMins))} minutes**\n` +
-            `- **Model:** \`${effectiveModel}\`\n` +
-            `- **Task ID:** \`${taskId}\`\n\n` +
-            `Ab yeh task background mein automatically chalta rahega. Aap kabhi bhi **Studio → Scheduler** se isko edit, run, ya pause kar sakte hain.`,
+              `- **Task:** ${promptToSend}\n` +
+              `- **Schedule Interval:** Every **${Math.max(5, Math.min(10080, intervalMins))} minutes**\n` +
+              `- **Model:** \`${effectiveModel}\`\n` +
+              `- **Task ID:** \`${taskId}\`\n\n` +
+              `Ab yeh task background mein automatically chalta rahega. Aap kabhi bhi **Studio → Scheduler** se isko edit, run, ya pause kar sakte hain.`,
             effectiveModel
           );
           return;
@@ -2287,57 +2134,56 @@ export const LumoChatWorkspace: React.FC<{
               </button>
 
               {availableModels.map((m) => {
-          const tokenLabel =
-            m.id === "lumo-lite"
-              ? "4K tokens"
-              : m.id === "lumo-pro"
-              ? "16K tokens"
-              : m.id === "lumo-pro-ultra"
-              ? "32K tokens"
-              : "Unlimited tokens";
-          const isSelected = !autoRouteEnabled && m.id === modelSlug;
-          return (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => {
-                setModelSlug(m.id);
-                setAutoRouteEnabled(false);
-                setModelMenuOpen(false);
-                if (typeof window !== "undefined") {
-                  window.localStorage.setItem("lumo_selected_model", m.id);
-                }
-                showToast(`Switched to ${m.displayName}`);
-              }}
-              style={{
-                textAlign: "left",
-                padding: "8px 10px",
-                borderRadius: 10,
-                border: isSelected
-                  ? "1px solid var(--lumo-primary)"
-                  : "1px solid transparent",
-                background: isSelected
-                  ? "var(--lumo-primary-soft)"
-                  : "transparent",
-                color: "var(--lumo-text-primary)",
-                cursor: "pointer",
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <strong style={{ fontSize: 13.5 }}>{m.displayName}</strong>
-                {isSelected && (
-                  <span style={{ fontSize: 11, color: "var(--lumo-primary)", fontWeight: 700 }}>
-                    ✓
-                  </span>
-                )}
-              </div>
-              <div style={{ fontSize: 11.5, color: "var(--lumo-text-muted)", marginTop: 2 }}>
-                {tokenLabel}
-              </div>
-            </button>
-          );
-        })}
-
+                const tokenLabel =
+                  m.id === "lumo-lite"
+                    ? "4K tokens"
+                    : m.id === "lumo-pro"
+                    ? "16K tokens"
+                    : m.id === "lumo-pro-ultra"
+                    ? "32K tokens"
+                    : "Unlimited tokens";
+                const isSelected = !autoRouteEnabled && m.id === modelSlug;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setModelSlug(m.id);
+                      setAutoRouteEnabled(false);
+                      setModelMenuOpen(false);
+                      if (typeof window !== "undefined") {
+                        window.localStorage.setItem("lumo_selected_model", m.id);
+                      }
+                      showToast(`Switched to ${m.displayName}`);
+                    }}
+                    style={{
+                      textAlign: "left",
+                      padding: "8px 10px",
+                      borderRadius: 10,
+                      border: isSelected
+                        ? "1px solid var(--lumo-primary)"
+                        : "1px solid transparent",
+                      background: isSelected
+                        ? "var(--lumo-primary-soft)"
+                        : "transparent",
+                      color: "var(--lumo-text-primary)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <strong style={{ fontSize: 13.5 }}>{m.displayName}</strong>
+                      {isSelected && (
+                        <span style={{ fontSize: 11, color: "var(--lumo-primary)", fontWeight: 700 }}>
+                          ✓
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: "var(--lumo-text-muted)", marginTop: 2 }}>
+                      {tokenLabel}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -2416,7 +2262,7 @@ export const LumoChatWorkspace: React.FC<{
                 onClick={() => {
                   setThreeDotOpen(false);
                   setVoiceTalkOpen(true);
-                  void startLiveVoiceTurn();
+                  startLiveVoiceTurn();
                 }}
                 style={menuActionStyle}
               >
@@ -2987,7 +2833,7 @@ export const LumoChatWorkspace: React.FC<{
                 Hello, how can I help?
               </h1>
               <p style={{ color: "var(--lumo-text-muted)", fontSize: "0.9rem", marginTop: 6 }}>
-                Ask anything, compare options, attach files, or tap the voice wave to talk.
+                Ask anything, compare options, attach screenshots/files, or tap the voice wave for neural Live Talk.
               </p>
             </div>
           )}
@@ -3007,6 +2853,12 @@ export const LumoChatWorkspace: React.FC<{
                 ? buildSmartFollowUps(msg.content, prevUserMsg)
                 : [];
             const chosenPollId = selectedPollChoice[msg.id];
+            const needsContinueBtn =
+              isLastAssistant &&
+              !isStreaming &&
+              (msg.finish_reason === "truncated" ||
+                msg.finish_reason === "length" ||
+                msg.finish_reason === "continuation_limit");
 
             return (
               <article
@@ -3145,6 +2997,18 @@ export const LumoChatWorkspace: React.FC<{
                     )}
                     {renderFormattedMessage(msg.content, showToast, false, () =>
                       openStudioTool("canvas")
+                    )}
+                    {needsContinueBtn && (
+                      <div style={{ marginTop: 10 }}>
+                        <button
+                          type="button"
+                          onClick={() => void continueGeneration(modelSlug, think, responseLength)}
+                          className="lumo-btn-orange"
+                          style={{ fontSize: 12.5, padding: "6px 14px" }}
+                        >
+                          ⏩ Continue Generating Seamlessly
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
@@ -3434,13 +3298,13 @@ export const LumoChatWorkspace: React.FC<{
                       </button>
                     </div>
 
-                    {/* Right: Listen Aloud Speaker Icon */}
+                    {/* Right: Neural Read-Aloud Speaker Icon */}
                     <button
                       type="button"
                       aria-label={speakingMsgId === msg.id ? "Stop listening" : "Listen aloud"}
-                      title={speakingMsgId === msg.id ? "Stop" : "Listen"}
+                      title={speakingMsgId === msg.id ? "Stop" : "Listen (Neural Voice)"}
                       onClick={() =>
-                        speakingMsgId === msg.id ? stopSpeaking() : speakText(msg.content, msg.id)
+                        speakingMsgId === msg.id ? stopSpeaking() : void speakText(msg.content, msg.id)
                       }
                       style={{
                         ...iconActionBtn,
@@ -3626,11 +3490,11 @@ export const LumoChatWorkspace: React.FC<{
           })}
 
           {isStreaming &&
-            ((streamingContent || streamingReasoning) ? (
+            (streamingContent || streamingReasoning ? (
               <article className="lumo-anim-msg-ai" style={{ padding: "8px 2px" }}>
                 <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--lumo-primary)", marginBottom: 4 }}>
                   ✦ {curModel.displayName}
-                  {continuationPart ? ` • Argon Part ${continuationPart}` : ""}
+                  {continuationPart ? ` • Part ${continuationPart}` : ""}
                 </div>
                 {streamingReasoning && (
                   <details
@@ -3746,9 +3610,42 @@ export const LumoChatWorkspace: React.FC<{
 
       {/* ==================== BOTTOM GEMINI-STYLE FLOATING COMPOSER ==================== */}
       <footer style={{ padding: "6px 12px 14px", background: "var(--lumo-bg-canvas)" }}>
-        <input ref={imgInputRef} type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => handleFilesPicked(e.target.files, "image")} />
-        <input ref={camInputRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e) => handleFilesPicked(e.target.files, "image")} />
-        <input ref={fileInputRef} type="file" accept=".txt,.md,.json,.csv,.py,.js,.ts,.tsx,.html,.css,.sql,.pdf" multiple style={{ display: "none" }} onChange={(e) => handleFilesPicked(e.target.files, "file")} />
+        <input
+          ref={imgInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const files = e.target.files ? Array.from(e.target.files) : null;
+            e.target.value = "";
+            void handleFilesPicked(files, "image");
+          }}
+        />
+        <input
+          ref={camInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const files = e.target.files ? Array.from(e.target.files) : null;
+            e.target.value = "";
+            void handleFilesPicked(files, "image");
+          }}
+        />
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".txt,.md,.json,.csv,.py,.js,.ts,.tsx,.html,.css,.sql,.pdf"
+          multiple
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const files = e.target.files ? Array.from(e.target.files) : null;
+            e.target.value = "";
+            void handleFilesPicked(files, "file");
+          }}
+        />
 
         <div style={{ maxWidth: 780, margin: "0 auto", display: "flex", flexDirection: "column", gap: 8 }}>
           {voiceError && <div style={{ fontSize: 12, color: "var(--lumo-danger)" }}>⚠️ {voiceError}</div>}
@@ -4178,10 +4075,10 @@ export const LumoChatWorkspace: React.FC<{
                   <button
                     type="button"
                     aria-label="Start live voice talk"
-                    title="Live Voice Talk"
+                    title="Live Neural Voice Talk"
                     onClick={() => {
                       setVoiceTalkOpen(true);
-                      void startLiveVoiceTurn();
+                      startLiveVoiceTurn();
                     }}
                     style={{
                       width: 40,
@@ -4212,7 +4109,7 @@ export const LumoChatWorkspace: React.FC<{
         </div>
       </footer>
 
-      {/* ==================== FULLSCREEN LIVE VOICE TALK OVERLAY ==================== */}
+      {/* ==================== FULLSCREEN NEURAL LIVE VOICE TALK OVERLAY ==================== */}
       {voiceTalkOpen && (
         <div
           role="dialog"
@@ -4228,43 +4125,87 @@ export const LumoChatWorkspace: React.FC<{
             flexDirection: "column",
             alignItems: "center",
             justifyContent: "space-between",
-            padding: "28px 20px 40px",
+            padding: "24px 20px 36px",
+            gap: 14,
           }}
         >
-          <div style={{ width: "100%", maxWidth: 460, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontWeight: 800, color: "var(--lumo-primary)" }}>✦ LUMO Live Voice</span>
-            <div style={{ display: "flex", gap: 8 }}>
-              <button
-                type="button"
-                onClick={() => {
-                  closeVoiceTalk();
-                  openStudioTool("voice_mode");
-                }}
-                className="lumo-pill-dark"
-                style={{ fontSize: 11.5 }}
-              >
-                Pro Voice Studio (#13)
-              </button>
-              <button
-                type="button"
-                onClick={closeVoiceTalk}
+          <div style={{ width: "100%", maxWidth: 460, display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontWeight: 800, color: "var(--lumo-primary)" }}>✦ LUMO Live Neural Voice</span>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeVoiceTalk();
+                    openStudioTool("voice_mode");
+                  }}
+                  className="lumo-pill-dark"
+                  style={{ fontSize: 11.5 }}
+                >
+                  Pro Voice Studio (#13)
+                </button>
+                <button
+                  type="button"
+                  onClick={closeVoiceTalk}
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: "50%",
+                    border: "1px solid var(--lumo-border-subtle)",
+                    background: "var(--lumo-bg-surface)",
+                    color: "var(--lumo-text-primary)",
+                    fontSize: 16,
+                    cursor: "pointer",
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Voice Persona & Language Controls */}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+              <select
+                value={voicePersona}
+                onChange={(e) => setVoicePersona(e.target.value as LiveVoicePersonaId)}
                 style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: "50%",
-                  border: "1px solid var(--lumo-border-subtle)",
                   background: "var(--lumo-bg-surface)",
+                  border: "1px solid var(--lumo-border-subtle)",
                   color: "var(--lumo-text-primary)",
-                  fontSize: 16,
-                  cursor: "pointer",
+                  borderRadius: 999,
+                  padding: "6px 12px",
+                  fontSize: 12,
+                  fontWeight: 600,
                 }}
               >
-                ✕
-              </button>
+                <option value="kabir-hinglish">Kabir (Hinglish)</option>
+                <option value="meera-hi">Meera (Hindi/Hinglish)</option>
+                <option value="aria-en">Aria (Indian EN)</option>
+                <option value="nova-pro">Nova (Tech)</option>
+                <option value="atlas-calm">Atlas (Calm)</option>
+              </select>
+              <select
+                value={voiceLang}
+                onChange={(e) => setVoiceLang(e.target.value as LiveVoiceLang)}
+                style={{
+                  background: "var(--lumo-bg-surface)",
+                  border: "1px solid var(--lumo-border-subtle)",
+                  color: "var(--lumo-text-primary)",
+                  borderRadius: 999,
+                  padding: "6px 12px",
+                  fontSize: 12,
+                  fontWeight: 600,
+                }}
+              >
+                <option value="hinglish">Hinglish</option>
+                <option value="hi">Hindi</option>
+                <option value="en">English</option>
+                <option value="auto">Auto</option>
+              </select>
             </div>
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 22, textAlign: "center", maxWidth: 360 }}>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 20, textAlign: "center", maxWidth: 380 }}>
             <div style={{ position: "relative", width: 170, height: 170, display: "flex", alignItems: "center", justifyContent: "center" }}>
               {(voiceOrbState === "listening" || voiceOrbState === "speaking") && (
                 <>
@@ -4274,7 +4215,7 @@ export const LumoChatWorkspace: React.FC<{
                       position: "absolute",
                       inset: 8,
                       borderRadius: "50%",
-                      border: "2px solid var(--lumo-primary)",
+                      border: `2px solid ${voiceOrbState === "speaking" ? "#f97316" : "var(--lumo-primary)"}`,
                     }}
                   />
                   <div
@@ -4283,7 +4224,7 @@ export const LumoChatWorkspace: React.FC<{
                       position: "absolute",
                       inset: 8,
                       borderRadius: "50%",
-                      border: "2px solid var(--lumo-primary)",
+                      border: `2px solid ${voiceOrbState === "speaking" ? "#f97316" : "var(--lumo-primary)"}`,
                       animationDelay: "0.75s",
                     }}
                   />
@@ -4291,13 +4232,8 @@ export const LumoChatWorkspace: React.FC<{
               )}
               <button
                 type="button"
-                onClick={() =>
-                  voiceOrbState === "speaking"
-                    ? stopSpeaking()
-                    : voiceOrbState === "listening"
-                    ? cleanupAudio()
-                    : void startLiveVoiceTurn()
-                }
+                aria-label={voiceOrbState === "speaking" ? "Interrupt and speak" : "Toggle live voice"}
+                onClick={bargeInOrToggleOrb}
                 style={{
                   position: "relative",
                   zIndex: 2,
@@ -4308,12 +4244,14 @@ export const LumoChatWorkspace: React.FC<{
                   background:
                     voiceOrbState === "error"
                       ? "radial-gradient(circle, #ef4444, #991b1b)"
+                      : voiceOrbState === "speaking"
+                      ? "radial-gradient(circle at 35% 35%, #fb923c, #ea580c 65%, #9a3412)"
                       : "radial-gradient(circle at 35% 35%, #60a5fa, #2563eb 65%, #1e3a8a)",
                   boxShadow: "0 0 42px var(--lumo-primary-glow)",
                   color: "#ffffff",
                   fontSize: 42,
                   cursor: "pointer",
-                  transition: "transform 0.2s ease",
+                  transition: "transform 0.2s ease, background 0.25s ease",
                   transform:
                     voiceOrbState === "listening" || voiceOrbState === "speaking"
                       ? "scale(1.06)"
@@ -4330,16 +4268,20 @@ export const LumoChatWorkspace: React.FC<{
               </button>
             </div>
 
-            {voiceOrbState === "listening" && (
+            {(voiceOrbState === "listening" || voiceOrbState === "speaking") && (
               <div style={{ display: "flex", alignItems: "center", gap: 4, height: 28 }}>
-                {waveformBars.slice(0, 14).map((h, i) => (
+                {liveBars.slice(0, 14).map((h, i) => (
                   <div
                     key={i}
                     style={{
                       width: 4,
-                      height: `${h}%`,
+                      height: `${
+                        voiceOrbState === "speaking"
+                          ? Math.max(24, Math.min(96, 40 + Math.round(Math.sin(i * 0.8) * 35)))
+                          : h
+                      }%`,
                       borderRadius: 4,
-                      background: "var(--lumo-primary)",
+                      background: voiceOrbState === "speaking" ? "#f97316" : "var(--lumo-primary)",
                       transition: "height 0.08s linear",
                     }}
                   />
@@ -4347,8 +4289,8 @@ export const LumoChatWorkspace: React.FC<{
               </div>
             )}
 
-            <div style={{ fontSize: 14, fontWeight: 700, color: "var(--lumo-primary)", textTransform: "uppercase" }}>
-              {voiceOrbState}
+            <div style={{ fontSize: 13.5, fontWeight: 700, color: voiceOrbState === "speaking" ? "#f97316" : "var(--lumo-primary)", textTransform: "uppercase" }}>
+              {voiceOrbState === "speaking" ? "SPEAKING · TAP ORB TO INTERRUPT" : voiceOrbState}
             </div>
 
             <p style={{ margin: 0, fontSize: 16, lineHeight: 1.55, color: "var(--lumo-text-primary)" }}>
@@ -4359,7 +4301,7 @@ export const LumoChatWorkspace: React.FC<{
           <div style={{ display: "flex", gap: 14 }}>
             <button
               type="button"
-              onClick={() => void startLiveVoiceTurn()}
+              onClick={startLiveVoiceTurn}
               className="lumo-btn-orange"
               style={{ padding: "10px 22px", fontSize: 14 }}
             >

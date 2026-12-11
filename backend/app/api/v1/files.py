@@ -29,6 +29,31 @@ class FileGenerateRequest(BaseModel):
     history: List[Dict[str, str]] = Field(default_factory=list, max_length=12)
 
 
+
+
+class FileCompileRequest(BaseModel):
+    title: str = Field(default="LUMO AI Document", max_length=160)
+    content: str = Field(..., min_length=1, max_length=120000)
+    format: str = Field(default="pdf", max_length=24)
+    sources: List[Dict[str, str]] = Field(default_factory=list, max_length=20)
+
+
+@router.post("/compile", status_code=status.HTTP_200_OK)
+async def compile_existing_content(payload: FileCompileRequest) -> dict:
+    try:
+        artifact = await asyncio.to_thread(
+            universal_file_generator.build_file,
+            payload.title,
+            payload.content,
+            payload.format,
+            payload.sources,
+        )
+        artifact["title"] = payload.title
+        return artifact
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Compile failed: {exc}") from exc
+
+
 @router.get("/status")
 async def files_status() -> dict:
     return universal_file_generator.list_capabilities()

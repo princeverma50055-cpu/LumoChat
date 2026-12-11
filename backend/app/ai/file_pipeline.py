@@ -74,8 +74,8 @@ async def stream_file_generation(
             if re.search(r"\b(today|aaj|latest|news)\b", clean_prompt, re.I) and "2026" not in search_q:
                 search_q = f"{search_q} {today_str}"
             hits = await asyncio.wait_for(
-                lumo_search_engine.search_and_extract(query=search_q, max_results=6, scrape_top_n=3),
-                timeout=14.0,
+                lumo_search_engine.search_and_extract(query=search_q, max_results=5, scrape_top_n=2),
+                timeout=7.5,
             )
             for item in hits:
                 url = str(getattr(item, "url", "") or "")
@@ -109,7 +109,7 @@ async def stream_file_generation(
         f"Target Format: {fmt.upper()} | Title: {doc_title}.\n"
         f"Rule: {directives.get(fmt, 'Write complete, clean content with zero preamble.')}\n"
         "NEVER say you cannot create/export files — LUMO compiles your output directly into a real downloadable file. "
-        "Start immediately with the document content without filler."
+        "Start immediately with the document content without filler. Keep it thorough yet crisp (700-1400 words) so it compiles cleanly into a complete downloadable file."
     )
     if web_context:
         sys_prompt += "\n\n" + web_context
@@ -127,7 +127,7 @@ async def stream_file_generation(
     try:
         async for evt in ai_client.stream_chat_events(
             model_config=model, messages=messages, temperature=0.35,
-            max_tokens=min(6144, model.max_output_tokens), enable_thinking=False, request_id=req_id,
+            max_tokens=min(2400, model.max_output_tokens), enable_thinking=False, request_id=req_id,
         ):
             if evt.get("type") == "content" and evt.get("delta"):
                 clean_d = think_filter.feed(str(evt["delta"]))

@@ -110,6 +110,20 @@ class UnifiedChatPipeline:
 
         return formatted, "READY"
 
+    @staticmethod
+    def _vision_model_candidates() -> List[str]:
+        raw_env = os.getenv("NVIDIA_VISION_MODEL_ID", "").strip()
+        defaults = [
+            "meta/llama-3.2-90b-vision-instruct",
+            "meta/llama-3.2-11b-vision-instruct",
+            "microsoft/phi-3.5-vision-instruct",
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        ]
+        # Put reliable Llama-Vision first if env is default nemotron-vl (which has 503 safety outages)
+        ordered = defaults if (not raw_env or "nemotron-3.5-super-vl" in raw_env) else [raw_env] + defaults
+        seen: set[str] = set()
+        return [m for m in ordered if m and not (m in seen or seen.add(m))]
+
     async def _stream_vision_turn(
         self,
         req_id: str,
@@ -121,17 +135,14 @@ class UnifiedChatPipeline:
         max_tokens: int,
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """
-        Dedicated multimodal VLM stream with transient 429/502/503/504 retries.
-        Never silently drops images to a text-only fallback.
+        Dedicated multimodal VLM stream with automatic multi-model failover.
+        Never leaks upstream provider names or drops images to text-only fallback.
         """
-        vlm_model = (
-            os.getenv("NVIDIA_VISION_MODEL_ID", DEFAULT_NVIDIA_VISION_MODEL_ID).strip()
-            or DEFAULT_NVIDIA_VISION_MODEL_ID
-        )
         backend_type = ai_client.resolve_backend_type()
         vlm_url = ai_client._resolve_chat_completions_url(backend_type)
         vlm_headers = ai_client._build_request_headers(backend_type, stream=True)
         api_key_secret = ai_client._get_nvidia_api_key()
+        candidates = self._vision_model_candidates()
 
         vlm_content: List[Dict[str, Any]] = [
             {
@@ -140,7 +151,7 @@ class UnifiedChatPipeline:
                     f"User Request: {sanitized_prompt}\n\n"
                     "Carefully inspect every attached image. Read and transcribe exact visible text, "
                     "error messages, numbers, UI elements, and code accurately. "
-                    "Answer the user's exact question directly in the user's language (English or Hinglish)."
+                    "Answer directly in the user's language (English or Hinglish)."
                 ),
             }
         ]
@@ -151,59 +162,39 @@ class UnifiedChatPipeline:
             {
                 "role": "system",
                 "content": (
-                    "You are LUMO Vision AI. Inspect attached images and screenshots with 100% accuracy. "
-                    "Never claim you cannot see the image when image_url data is provided.\n\n"
+                    "You are LUMO Vision AI. Inspect attached images and screenshots with 100% accuracy.\n\n"
                     + "\n\n".join(sys_parts)
                 ),
             }
         ]
-        # Include at most 2 recent text turns for continuity without distracting from the new image
         for h in safe_history[-2:]:
             vlm_messages.append({"role": h["role"], "content": h["content"][:1500]})
         vlm_messages.append({"role": "user", "content": vlm_content})
 
-        vlm_payload = {
-            "model": vlm_model,
-            "messages": vlm_messages,
-            "temperature": 0.2,
-            "max_tokens": min(max(max_tokens, 1024), 4096),
-            "stream": True,
-        }
-
         t_vlm = time.perf_counter()
-        last_err = "Vision model returned empty output."
         hc = ai_client._get_async_http()
 
-        for attempt in range(3):
+        for vlm_model in candidates:
+            if ai_client.is_cancelled(req_id):
+                return
+            vlm_payload = {
+                "model": vlm_model,
+                "messages": vlm_messages,
+                "temperature": 0.2,
+                "max_tokens": min(max(max_tokens, 1024), 4096),
+                "stream": True,
+            }
             collected: List[str] = []
             think_filter = ThinkTagStreamFilter()
             finish_reason = "stop"
             try:
                 async with hc.stream(
-                    "POST",
-                    vlm_url,
-                    json=vlm_payload,
-                    headers=vlm_headers,
-                    timeout=STREAM_TIMEOUT,
+                    "POST", vlm_url, json=vlm_payload, headers=vlm_headers, timeout=STREAM_TIMEOUT
                 ) as vresp:
-                    if vresp.status_code in (429, 502, 503, 504):
-                        body_txt = (await vresp.aread()).decode("utf-8", "ignore")[:240]
-                        last_err = redact_secrets(
-                            f"Vision model HTTP {vresp.status_code}: {body_txt}",
-                            [api_key_secret],
-                        )
-                        if attempt < 2:
-                            await asyncio.sleep(1.2 * (attempt + 1))
-                            continue
-                        break
-
                     if vresp.status_code >= 400:
-                        body_txt = (await vresp.aread()).decode("utf-8", "ignore")[:240]
-                        last_err = redact_secrets(
-                            f"Vision model HTTP {vresp.status_code}: {body_txt}",
-                            [api_key_secret],
-                        )
-                        break
+                        body_txt = (await vresp.aread()).decode("utf-8", "ignore")[:180]
+                        logger.warning("Vision candidate %s failed HTTP %s: %s", vlm_model, vresp.status_code, redact_secrets(body_txt, [api_key_secret]))
+                        continue
 
                     async for vline in vresp.aiter_lines():
                         if ai_client.is_cancelled(req_id):
@@ -221,36 +212,19 @@ class UnifiedChatPipeline:
                                 continue
                             if choices[0].get("finish_reason"):
                                 finish_reason = str(choices[0]["finish_reason"])
-                            delta_obj = choices[0].get("delta") or {}
-                            vd = delta_obj.get("content") or ""
+                            vd = (choices[0].get("delta") or {}).get("content") or ""
                             if vd:
                                 clean_vd = think_filter.feed(str(vd))
                                 if clean_vd:
                                     collected.append(clean_vd)
-                                    yield {
-                                        "event": "token",
-                                        "data": {
-                                            "delta": clean_vd,
-                                            "model": vlm_model,
-                                            "request_id": req_id,
-                                            "part": 1,
-                                        },
-                                    }
+                                    yield {"event": "token", "data": {"delta": clean_vd, "model": model_slug, "request_id": req_id, "part": 1}}
                         except json.JSONDecodeError:
                             continue
 
                     tail = think_filter.flush()
                     if tail:
                         collected.append(tail)
-                        yield {
-                            "event": "token",
-                            "data": {
-                                "delta": tail,
-                                "model": vlm_model,
-                                "request_id": req_id,
-                                "part": 1,
-                            },
-                        }
+                        yield {"event": "token", "data": {"delta": tail, "model": model_slug, "request_id": req_id, "part": 1}}
 
                 v_final = "".join(collected).strip()
                 if v_final:
@@ -258,51 +232,33 @@ class UnifiedChatPipeline:
                     yield {
                         "event": "pipeline_complete",
                         "data": {
-                            "request_id": req_id,
-                            "selected_model": model_slug,
-                            "upstream_model": vlm_model,
-                            "final_text": v_final,
-                            "reasoning_chars": 0,
-                            "continuation_count": 0,
-                            "finish_reason": finish_reason,
-                            "total_latency_ms": total_ms,
-                            "cached": False,
+                            "request_id": req_id, "selected_model": model_slug, "upstream_model": "lumo-vision",
+                            "final_text": v_final, "reasoning_chars": 0, "continuation_count": 0,
+                            "finish_reason": finish_reason, "total_latency_ms": total_ms, "cached": False,
                         },
                     }
                     yield {
                         "event": "done",
                         "data": {
-                            "request_id": req_id,
-                            "selected_model": model_slug,
-                            "upstream_model": vlm_model,
-                            "finish_reason": finish_reason,
-                            "continuation_count": 0,
-                            "total_latency_ms": total_ms,
+                            "request_id": req_id, "selected_model": model_slug, "upstream_model": "lumo-vision",
+                            "finish_reason": finish_reason, "continuation_count": 0, "total_latency_ms": total_ms,
                         },
                     }
                     return
-
-                if attempt < 2 and not ai_client.is_cancelled(req_id):
-                    await asyncio.sleep(1.0)
-                    continue
             except asyncio.CancelledError:
                 ai_client.cancel_request(req_id)
                 raise
             except Exception as exc:
-                last_err = redact_secrets(str(exc), [api_key_secret])
-                if attempt < 2 and not collected:
-                    await asyncio.sleep(1.2 * (attempt + 1))
-                    continue
-                break
+                logger.warning("Vision candidate %s error: %s", vlm_model, redact_secrets(str(exc), [api_key_secret]))
+                if collected:
+                    break
+                continue
 
         yield {
             "event": "error",
             "data": {
                 "code": "VISION_UNAVAILABLE",
-                "error": (
-                    f"LUMO Vision ({vlm_model}) could not analyze the image right now. "
-                    f"Details: {last_err}"
-                ),
+                "error": "LUMO Vision is temporarily busy right now. Please tap Retry in a few seconds.",
                 "request_id": req_id,
             },
         }
@@ -616,7 +572,7 @@ class UnifiedChatPipeline:
             or (
                 not image_data_urls
                 and re.search(
-                    r"\b(today|latest|current price|live score|news|2026|weather|stock price)\b",
+                    r"\b(today|aaj|taaza|khabar|samachar|breaking|latest|current|live score|news|2026|weather|stock price|research)\b",
                     sanitized_prompt,
                     re.I,
                 )
@@ -732,7 +688,7 @@ class UnifiedChatPipeline:
 
             lumo_policy = (
                 "LUMO RESPONSE POLICY: Always deliver complete responses directly. "
-                "NEVER claim you lack tools or cannot finish due to token limits — "
+                "NEVER claim you lack live web access, cannot create PDF/DOCX/XLSX files, or cannot finish due to token limits — "
                 "the LUMO platform handles seamless multi-part continuation automatically. "
                 + length_policy
             )

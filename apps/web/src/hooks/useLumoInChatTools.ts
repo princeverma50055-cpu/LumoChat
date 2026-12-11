@@ -84,11 +84,12 @@ export function detectRequestedFileFormat(prompt: string): string | null {
 
 export function isNaturalFileCreationPrompt(prompt: string): boolean {
   const q = (prompt || "").trim().toLowerCase();
-  if (!q || /^(what\s+is|how\s+does|why\s+does|explain\s+what)\b/.test(q)) return false;
+  if (!q || /^(what\s+is|how\s+does|why\s+does|explain\s+what|difference\s+between)\b/.test(q)) return false;
   const fmt = detectRequestedFileFormat(q);
-  const hasVerb =
-    /\b(create|generate|make|build|export|download|downloadable|prepare|compile|convert|give\s+me|send\s+me|banao|bana\s*do|bana\s*kar|bana\s*ke|chahiye|file\s+do|pdf\s+do|docx?\s+do|excel\s+do|csv\s+do|ppt\s+do|txt\s+do|zip\s+do|as\s+a?\s*(?:pdf|docx|word|excel|xlsx|csv|txt|ppt|pptx|html|json|zip))\b/i.test(q);
-  return Boolean(fmt && hasVerb);
+  if (!fmt) return false;
+  const hasIntent =
+    /\b(create|generate|make|build|write|research|export|download|downloadable|prepare|compile|convert|save|format|report|give|send|want|need|mujhe|banao|bana|bna|bnado|do|dedo|de\s+do|dijiye|chahiye|file|sheet|slides|complete|full)\b/i.test(q);
+  return hasIntent;
 }
 
 const URL_EXTRACT_RE =
@@ -218,6 +219,24 @@ export function useLumoInChatTools({
               else if (event === "error") streamErr = String(p.error || p.code || "File error");
             } catch {}
           }, ctrl.signal);
+          if (!fileCardData && contentRef.current.trim().length > 40) {
+            setToolStage(`Finalizing downloadable ${fmt.toUpperCase()} file…`);
+            try {
+              const compRes = await fetch("/api/lumo/files", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "compile",
+                  title: cleanPrompt.slice(0, 72) || `LUMO ${fmt.toUpperCase()} Report`,
+                  content: contentRef.current.trim(),
+                  format: fmt,
+                  sources: srcList,
+                }),
+              });
+              const compData = await compRes.json().catch(() => null);
+              if (compRes.ok && compData?.filename) fileCardData = compData;
+            } catch {}
+          }
           if (!fileCardData && streamErr) throw new Error(streamErr);
           const cardFence = fileCardData ? "```lumo-file\n" + JSON.stringify(fileCardData) + "\n```\n\n" : "";
           const srcSection = srcList.length > 0 && !contentRef.current.includes(srcList[0].url)

@@ -69,6 +69,28 @@ export async function POST(req: NextRequest) {
   if (!coreBackend) return NextResponse.json({ detail: "INTERNAL_API_URL is not configured." }, { status: 503 });
 
   const body = await req.json().catch(() => ({}));
+  if (String(body?.action || "") === "compile") {
+    try {
+      const upstream = await fetchWithRetry(
+        coreBackend + "/api/v1/files/compile",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            title: String(body?.title || "LUMO AI Document").slice(0, 160),
+            content: String(body?.content || "").slice(0, 120000),
+            format: String(body?.format || "pdf"),
+            sources: Array.isArray(body?.sources) ? body.sources.slice(0, 20) : [],
+          }),
+        },
+        req.signal
+      );
+      return NextResponse.json(await upstream.json().catch(() => ({})), { status: upstream.status });
+    } catch (err) {
+      return NextResponse.json({ detail: "Compile failed: " + ((err as Error)?.message || "network error") }, { status: 503 });
+    }
+  }
+
   const prompt = String(body?.prompt ?? "").trim().slice(0, 24000);
   if (prompt.length < 2) return NextResponse.json({ detail: "Prompt is required." }, { status: 422 });
 

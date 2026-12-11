@@ -36,7 +36,7 @@ services:
       - key: NVIDIA_API_KEY
         sync: false
       - key: NVIDIA_VISION_MODEL_ID
-        value: "nvidia/nemotron-3.5-super-vl-120b-a12b"
+        value: "meta/llama-3.2-90b-vision-instruct"
       - key: LUMO_INFERENCE_BASE_URL
         sync: false
       - key: LUMO_SEARXNG_URL

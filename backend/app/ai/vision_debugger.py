@@ -25,7 +25,7 @@ logger = logging.getLogger("lumo.ai.vision_debugger")
 
 VisionDebugMode = Literal["error_fix", "ui_to_code", "ui_audit", "diagram_to_arch"]
 VALID_VISION_MODES = {"error_fix", "ui_to_code", "ui_audit", "diagram_to_arch"}
-DEFAULT_NVIDIA_VISION_MODEL_ID = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+DEFAULT_NVIDIA_VISION_MODEL_ID = "meta/llama-3.2-90b-vision-instruct"
 STREAM_TIMEOUT = httpx.Timeout(connect=15.0, read=None, write=30.0, pool=15.0)
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB decoded limit
@@ -232,7 +232,7 @@ class VisionScreenshotDebugger:
             return self.vision_model_override
         if ai_client._nvidia_enabled():
             return (
-                os.getenv("NVIDIA_VISION_MODEL_ID", DEFAULT_NVIDIA_VISION_MODEL_ID).strip()
+                (DEFAULT_NVIDIA_VISION_MODEL_ID if "nemotron-3.5-super-vl" in os.getenv("NVIDIA_VISION_MODEL_ID", "") else (os.getenv("NVIDIA_VISION_MODEL_ID", "").strip() or DEFAULT_NVIDIA_VISION_MODEL_ID))
                 or DEFAULT_NVIDIA_VISION_MODEL_ID
             )
         return model_registry.get_model(model_slug).resolve_upstream_model()

@@ -1,4 +1,4 @@
-name: LUMO CI/CD Pipeline
+name: LUMO E2E & Docker Pipeline
 on:
   push:
     branches: [main]
@@ -6,7 +6,7 @@ on:
     branches: [main]
 
 concurrency:
-  group: lumo-ci-${{ github.ref }}
+  group: lumo-ci-cd-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

@@ -95,7 +95,7 @@ class ImageTelemetry:
 def _parse_png_dimensions(raw: bytes) -> Tuple[int, int]:
     if len(raw) < 24 or raw[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("Invalid PNG header.")
-    width, height = struct.unpack(">II", raw)
+    width, height = struct.unpack(">II", raw[16:24])
     return int(width), int(height)
 
 

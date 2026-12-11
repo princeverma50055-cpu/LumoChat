@@ -177,7 +177,7 @@ export function useLumoChat({
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [isLoadingWorkspace, setIsLoadingWorkspace] = useState(true);
 
-  const abortRef = useRef<AbortController null |>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const activeRequestIdRef = useRef<string | null>(null);
 
   // Live refs eliminate stale React closures during stopGeneration & async stream commits (H9)

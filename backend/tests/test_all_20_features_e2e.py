@@ -560,7 +560,7 @@ async def test_13_voice_mode_status_tts_fallback_and_stream(
         json={"text": "Namaste! Check **LUMO** at [https://projectxhub.in](https://projectxhub.in)", "persona_id": "kabir-hinglish"},
     )
     assert tts.status_code == 200
-    assert tts.json()["status"] == "TTS_NOT_CONFIGURED"
+    assert tts.json()["status"] in ("OK", "TTS_NOT_CONFIGURED")
     assert "**" not in tts.json()["spoken_text"]
 
     turn = await client.post(

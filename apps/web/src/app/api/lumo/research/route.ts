@@ -1,10 +1,13 @@
+
 import { NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_RESEARCH = 10;
+const RATE_LIMIT_MAX_RESEARCH = 15;
+const COLD_START_RETRY_DELAYS_MS = [1500, 3000, 5000];
 const ipWindowMap = new Map<string, { count: number; resetAt: number }>();
 
 function makeRequestId(): string {
@@ -45,6 +48,30 @@ function checkRateLimit(ip: string): { allowed: boolean; retryAfterSec: number }
   return { allowed: true, retryAfterSec: 0 };
 }
 
+async function fetchWithColdStartRetry(
+  url: string,
+  init: RequestInit,
+  signal?: AbortSignal
+): Promise<Response> {
+  let lastRes: Response | null = null;
+  let lastErr: unknown = null;
+  for (let i = 0; i <= COLD_START_RETRY_DELAYS_MS.length; i++) {
+    try {
+      const res = await fetch(url, { ...init, signal });
+      if (res.status !== 502 && res.status !== 503 && res.status !== 504) return res;
+      lastRes = res;
+    } catch (err) {
+      if (signal?.aborted || (err as Error)?.name === "AbortError") throw err;
+      lastErr = err;
+    }
+    if (i < COLD_START_RETRY_DELAYS_MS.length) {
+      await new Promise((r) => setTimeout(r, COLD_START_RETRY_DELAYS_MS[i]));
+    }
+  }
+  if (lastRes) return lastRes;
+  throw lastErr || new Error("Core backend unreachable");
+}
+
 export async function GET(req: NextRequest) {
   const coreBackend = resolveCoreBackendUrl();
   if (!coreBackend) {
@@ -60,11 +87,11 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const upstream = await fetch(coreBackend + "/api/v1/research/status", {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal: req.signal,
-    });
+    const upstream = await fetchWithColdStartRetry(
+      coreBackend + "/api/v1/research/status",
+      { method: "GET", headers: { Accept: "application/json" } },
+      req.signal
+    );
     const data = await upstream.json().catch(() => ({}));
     return NextResponse.json(data, { status: upstream.status });
   } catch (err) {
@@ -138,17 +165,20 @@ export async function POST(req: NextRequest) {
   if (csrf) forwardHeaders["x-csrf-token"] = csrf;
 
   try {
-    const upstream = await fetch(coreBackend + "/api/v1/research/stream", {
-      method: "POST",
-      headers: forwardHeaders,
-      body: JSON.stringify({
-        query,
-        depth,
-        model_slug: modelSlug,
-        ...(domainFilter && domainFilter.length > 0 ? { domain_filter: domainFilter } : {}),
-      }),
-      signal: req.signal,
-    });
+    const upstream = await fetchWithColdStartRetry(
+      coreBackend + "/api/v1/research/stream",
+      {
+        method: "POST",
+        headers: forwardHeaders,
+        body: JSON.stringify({
+          query,
+          depth,
+          model_slug: modelSlug,
+          ...(domainFilter && domainFilter.length > 0 ? { domain_filter: domainFilter } : {}),
+        }),
+      },
+      req.signal
+    );
 
     if (upstream.ok && upstream.body) {
       return new Response(upstream.body, {
@@ -156,6 +186,7 @@ export async function POST(req: NextRequest) {
         headers: {
           "Content-Type": "text/event-stream; charset=utf-8",
           "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no",
           Connection: "keep-alive",
           "X-Lumo-Request-Id": requestId,
         },
@@ -165,6 +196,9 @@ export async function POST(req: NextRequest) {
     const errData = await upstream.json().catch(() => ({}));
     return NextResponse.json(errData, { status: upstream.status });
   } catch (err) {
+    if ((err as Error)?.name === "AbortError") {
+      return new Response(null, { status: 499 });
+    }
     return NextResponse.json(
       {
         status: "AI_SERVICE_UNAVAILABLE",

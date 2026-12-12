@@ -67,6 +67,7 @@ from app.api.v1 import data_analyst as data_analyst_v1
 from app.api.v1 import eval_arena as eval_arena_v1
 from app.api.v1 import files as files_v1
 from app.api.v1 import images as images_v1
+from app.api.v1 import ledger as ledger_v1
 from app.api.v1 import firewall as firewall_v1
 from app.api.v1 import hallucination as hallucination_v1
 from app.api.v1 import mcp as mcp_v1
@@ -298,6 +299,7 @@ def create_lumo_app() -> FastAPI:
     app.include_router(chat_pipeline_v1.router, prefix="/api/v1")
     app.include_router(files_v1.router, prefix="/api/v1")
     app.include_router(images_v1.router, prefix="/api/v1")
+    app.include_router(ledger_v1.router, prefix="/api/v1")
 
     @app.get("/", tags=["Discovery"])
     async def root_discovery() -> dict:

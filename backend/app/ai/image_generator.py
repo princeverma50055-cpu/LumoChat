@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
 import os
-import random
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -17,29 +16,22 @@ import httpx
 
 logger = logging.getLogger("lumo.ai.image_generator")
 
-NVIDIA_GENAI_BASE = "https://ai.api.nvidia.com/v1/genai"
+CLOUDFLARE_AI_BASE = "https://api.cloudflare.com/client/v4/accounts"
 
-DEFAULT_T2I_MODELS = [
-    "black-forest-labs/flux-3-image-klein",
-    "black-forest-labs/flux.1-dev",
-    "black-forest-labs/flux.1-schnell",
-    "stabilityai/stable-diffusion-3.5-large",
-]
-
-DEFAULT_EDIT_MODELS = [
-    "black-forest-labs/flux-3-image-klein",
-    "black-forest-labs/flux.1-kontext-dev",
-    "black-forest-labs/flux.1-dev",
+DEFAULT_CF_IMAGE_MODELS = [
+    "@cf/black-forest-labs/flux-1-schnell",
+    "@cf/bytedance/stable-diffusion-xl-lightning",
+    "@cf/stabilityai/stable-diffusion-xl-base-1.0",
 ]
 
 ASPECT_DIMENSIONS: Dict[str, Tuple[int, int]] = {
     "1:1": (1024, 1024),
-    "16:9": (1344, 768),
-    "9:16": (768, 1344),
-    "4:3": (1152, 896),
-    "3:4": (896, 1152),
-    "3:2": (1216, 832),
-    "2:3": (832, 1216),
+    "16:9": (1024, 576),
+    "9:16": (576, 1024),
+    "4:3": (1024, 768),
+    "3:4": (768, 1024),
+    "3:2": (1024, 680),
+    "2:3": (680, 1024),
 }
 
 
@@ -73,38 +65,12 @@ def _detect_image_mime(raw: bytes) -> Tuple[str, str]:
         return "image/jpeg", "jpg"
     if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
         return "image/webp", "webp"
-    return "image/png", "png"
+    return "image/jpeg", "jpg"
 
 
 def _sanitize_slug(prompt: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", (prompt or "lumo_image").strip()).strip("_")[:42] or "lumo_image"
     return f"{slug}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
-
-
-def _extract_b64_from_response(data: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
-    artifacts = data.get("artifacts")
-    if isinstance(artifacts, list) and artifacts:
-        first = artifacts[0]
-        if isinstance(first, dict):
-            if str(first.get("finishReason") or "").upper() == "CONTENT_FILTERED":
-                return None, "CONTENT_FILTERED"
-            b64 = first.get("base64") or first.get("b64_json")
-            if isinstance(b64, str) and len(b64.strip()) > 64:
-                return b64.strip(), None
-
-    if isinstance(data.get("image"), str) and len(data["image"].strip()) > 64:
-        raw_img = data["image"].strip()
-        if "," in raw_img and raw_img.startswith("data:"):
-            raw_img = raw_img.split(",", 1)[1]
-        return raw_img, None
-
-    items = data.get("data")
-    if isinstance(items, list) and items and isinstance(items[0], dict):
-        b64 = items[0].get("b64_json") or items[0].get("base64")
-        if isinstance(b64, str) and len(b64.strip()) > 64:
-            return b64.strip(), None
-
-    return None, None
 
 
 @dataclass
@@ -116,10 +82,10 @@ class StoredImageRecord:
     created_at: float
 
 
-class NvidiaFluxImageGenerator:
+class CloudflareFluxImageGenerator:
     """
-    Production LUMO Image Studio powered by NVIDIA NIM FLUX models using the
-    existing NVIDIA_API_KEY (zero Google/third-party billing required).
+    Production LUMO Image Studio powered by Cloudflare Workers AI (FLUX.1-schnell).
+    100% zero-billing free tier (10,000 Neurons/day) with automatic SDXL fallback.
     """
 
     def __init__(self, max_cached: int = 50, ttl_seconds: int = 7200) -> None:
@@ -128,42 +94,46 @@ class NvidiaFluxImageGenerator:
         self._ttl_seconds = ttl_seconds
 
     @staticmethod
-    def _get_api_key() -> str:
+    def _get_account_id() -> str:
         return (
-            os.getenv("NVIDIA_API_KEY", "").strip()
-            or os.getenv("NVIDIA_NIM_API_KEY", "").strip()
-            or os.getenv("LUMO_INFERENCE_API_KEY", "").strip()
+            os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+            or os.getenv("CF_ACCOUNT_ID", "").strip()
         )
 
     @staticmethod
-    def _t2i_candidates() -> List[str]:
-        env_m = os.getenv("NVIDIA_IMAGE_MODEL", "").strip()
-        ordered = ([env_m] if env_m else []) + DEFAULT_T2I_MODELS
-        seen: set[str] = set()
-        return [m for m in ordered if m and not (m in seen or seen.add(m))]
+    def _get_api_token() -> str:
+        return (
+            os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+            or os.getenv("CF_API_TOKEN", "").strip()
+        )
 
     @staticmethod
-    def _edit_candidates() -> List[str]:
-        env_m = os.getenv("NVIDIA_IMAGE_EDIT_MODEL", "").strip()
-        ordered = ([env_m] if env_m else []) + DEFAULT_EDIT_MODELS
+    def _model_candidates() -> List[str]:
+        env_m = os.getenv("CLOUDFLARE_IMAGE_MODEL", "").strip()
+        ordered = ([env_m] if env_m else []) + DEFAULT_CF_IMAGE_MODELS
         seen: set[str] = set()
         return [m for m in ordered if m and not (m in seen or seen.add(m))]
 
     def is_configured(self) -> bool:
-        return bool(self._get_api_key())
+        return bool(self._get_account_id() and self._get_api_token())
 
     def get_readiness(self) -> Dict[str, Any]:
         configured = self.is_configured()
-        cands = self._t2i_candidates()
+        cands = self._model_candidates()
+        missing = []
+        if not self._get_account_id():
+            missing.append("CLOUDFLARE_ACCOUNT_ID")
+        if not self._get_api_token():
+            missing.append("CLOUDFLARE_API_TOKEN")
         return {
             "ready": configured,
             "engine": "lumo-image-studio",
+            "provider": "cloudflare_workers_ai",
             "primary_model": cands[0],
             "fallback_models": cands[1:],
-            "edit_models": self._edit_candidates(),
             "supported_aspect_ratios": sorted(ASPECT_DIMENSIONS.keys()),
             "cached_images": len(self._store),
-            "detail": None if configured else "Set NVIDIA_API_KEY on backend to enable Image Studio.",
+            "detail": None if configured else f"Add {', '.join(missing)} in Render Environment Variables.",
         }
 
     def _evict_expired(self) -> None:
@@ -177,15 +147,19 @@ class NvidiaFluxImageGenerator:
         self._evict_expired()
         return self._store.get(image_id)
 
-    async def _enhance_visual_prompt(self, raw_prompt: str, is_edit: bool) -> str:
-        """Converts Hinglish/Hindi or brief prompts into vivid English visual prompts for FLUX."""
+    async def _enhance_visual_prompt(self, raw_prompt: str, ratio: str) -> str:
         needs_enhance = (
             len(raw_prompt) < 75
             or bool(re.search(r"[^\x00-\x7F]", raw_prompt))
             or bool(re.search(r"\b(banao|bana|dikhao|chahiye|mujhe|ek|ka|ki|ke|mein|tasveer|karo|dedo)\b", raw_prompt, re.I))
         )
+        framing = (
+            "vertical 9:16 portrait framing" if ratio == "9:16"
+            else "wide 16:9 cinematic landscape framing" if ratio == "16:9"
+            else ""
+        )
         if not needs_enhance:
-            return raw_prompt
+            return f"{raw_prompt}, {framing}".strip(", ") if framing else raw_prompt
 
         try:
             from app.ai.client import ai_client
@@ -195,9 +169,8 @@ class NvidiaFluxImageGenerator:
                 return raw_prompt
 
             sys_inst = (
-                "Rewrite the user's request into a single concise, vivid English image-editing instruction (max 55 words). Output ONLY the prompt."
-                if is_edit
-                else "Rewrite the user's request into a single rich, photorealistic or artistic English text-to-image prompt (max 65 words) with lighting, composition, and style details. Output ONLY the final prompt."
+                "Rewrite the user's request into one vivid, detailed English text-to-image prompt "
+                "(max 65 words) with lighting, camera angle, and style details. Output ONLY the prompt."
             )
             model = model_registry.get_model("lumo-lite")
             chunks: List[str] = []
@@ -220,58 +193,45 @@ class NvidiaFluxImageGenerator:
             enhanced = await asyncio.wait_for(_collect(), timeout=6.5)
             enhanced = re.sub(r'^["\']+|["\']+$', "", enhanced).strip()
             if 10 <= len(enhanced) <= 600:
-                return enhanced
+                return f"{enhanced}, {framing}".strip(", ") if framing else enhanced
         except Exception as exc:
             logger.debug("Prompt enhancement skipped: %s", exc)
         return raw_prompt
 
     @staticmethod
-    def _build_payload_variants(
-        model_id: str,
-        prompt: str,
-        ratio: str,
-        width: int,
-        height: int,
-        seed: int,
-        ref_image: Optional[str],
-    ) -> List[Dict[str, Any]]:
-        if model_id == "black-forest-labs/flux-3-image-klein":
-            base: Dict[str, Any] = {"prompt": prompt, "width": width, "height": height, "steps": 16, "seed": seed}
-            if ref_image:
-                base["image"] = [ref_image]
-            variants = [base]
-            if (width, height) != (1024, 1024):
-                sq = dict(base, width=1024, height=1024)
-                variants.append(sq)
-            return variants
+    def _build_payload(model_id: str, prompt: str, width: int, height: int) -> Dict[str, Any]:
+        if "flux-1-schnell" in model_id:
+            return {"prompt": prompt, "steps": 6}
+        if "sdxl-lightning" in model_id or "stable-diffusion-xl-lightning" in model_id:
+            return {"prompt": prompt, "width": width, "height": height, "num_steps": 4}
+        return {"prompt": prompt, "width": width, "height": height, "num_steps": 18}
 
-        if model_id == "black-forest-labs/flux.1-kontext-dev":
-            base = {"prompt": prompt, "steps": 28, "seed": seed, "cfg_scale": 3.5}
-            if ref_image:
-                base["image"] = ref_image
-            return [base, {"prompt": prompt, "image": ref_image, "steps": 28} if ref_image else {"prompt": prompt, "steps": 28}]
+    @staticmethod
+    def _extract_image_bytes(resp: httpx.Response) -> Tuple[Optional[bytes], Optional[str]]:
+        ct = (resp.headers.get("content-type") or "").lower()
+        if ct.startswith("image/"):
+            return (resp.content if len(resp.content) > 2048 else None), None
 
-        if model_id == "black-forest-labs/flux.1-dev":
-            base = {"prompt": prompt, "mode": "base", "cfg_scale": 3.5, "width": width, "height": height, "seed": seed, "steps": 30}
-            variants = [base]
-            if (width, height) != (1024, 1024):
-                variants.append(dict(base, width=1024, height=1024))
-            return variants
+        try:
+            data = resp.json()
+        except Exception:
+            return None, "Non-JSON response from image engine"
 
-        if model_id == "black-forest-labs/flux.1-schnell":
-            base = {"prompt": prompt, "width": width, "height": height, "seed": seed, "steps": 4}
-            variants = [base]
-            if (width, height) != (1024, 1024):
-                variants.append(dict(base, width=1024, height=1024))
-            return variants
+        if isinstance(data, dict):
+            if data.get("success") is False:
+                errs = data.get("errors") or []
+                msg = str(errs[0].get("message") if errs and isinstance(errs[0], dict) else errs)[:160]
+                return None, msg or "Cloudflare Workers AI returned success=false"
 
-        if "stable-diffusion" in model_id:
-            return [
-                {"prompt": prompt, "cfg_scale": 5.0, "aspect_ratio": ratio, "seed": seed, "steps": 30},
-                {"prompt": prompt, "cfg_scale": 5.0, "aspect_ratio": "1:1", "seed": seed, "steps": 28},
-            ]
+            result = data.get("result")
+            if isinstance(result, dict) and isinstance(result.get("image"), str):
+                b64 = result["image"].strip()
+                if b64.startswith("data:") and "," in b64:
+                    b64 = b64.split(",", 1)[1]
+                raw = base64.b64decode(b64)
+                return (raw if len(raw) > 2048 else None), None
 
-        return [{"prompt": prompt, "width": 1024, "height": 1024, "seed": seed, "steps": 28}]
+        return None, "Image data missing in response"
 
     async def generate_image(
         self,
@@ -279,106 +239,81 @@ class NvidiaFluxImageGenerator:
         aspect_ratio: Optional[str] = None,
         reference_image_data_url: Optional[str] = None,
     ) -> Dict[str, Any]:
-        api_key = self._get_api_key()
-        if not api_key:
+        account_id = self._get_account_id()
+        api_token = self._get_api_token()
+        if not account_id or not api_token:
             raise RuntimeError(
-                "IMAGE_NOT_CONFIGURED — NVIDIA_API_KEY is missing on backend."
+                "IMAGE_NOT_CONFIGURED — Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in Render Environment Variables."
             )
 
         clean_prompt = (prompt or "").strip()
         if len(clean_prompt) < 2:
             raise ValueError("Image prompt must be at least 2 characters.")
 
-        has_ref = bool(reference_image_data_url and reference_image_data_url.startswith("data:image/"))
         ratio = detect_aspect_ratio(clean_prompt, aspect_ratio)
         width, height = ASPECT_DIMENSIONS[ratio]
-        seed = random.randint(1, 2_147_483_000)
-
         t0 = time.perf_counter()
-        visual_prompt = await self._enhance_visual_prompt(clean_prompt, is_edit=has_ref)
-        candidates = self._edit_candidates() if has_ref else self._t2i_candidates()
+        visual_prompt = await self._enhance_visual_prompt(clean_prompt, ratio)
+
         headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Accept": "application/json",
+            "Authorization": f"Bearer {api_token}",
             "Content-Type": "application/json",
         }
-
-        last_error = "Image engine did not return image bytes."
+        last_error = "Image engine returned empty output."
 
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(connect=15.0, read=55.0, write=30.0, pool=15.0)
         ) as client:
-            for model_id in candidates:
-                url = f"{NVIDIA_GENAI_BASE}/{model_id}"
-                use_ref = reference_image_data_url if (has_ref and model_id != "black-forest-labs/flux.1-dev") else None
-                variants = self._build_payload_variants(
-                    model_id=model_id,
-                    prompt=visual_prompt,
-                    ratio=ratio,
-                    width=width,
-                    height=height,
-                    seed=seed,
-                    ref_image=use_ref,
-                )
+            for model_id in self._model_candidates():
+                url = f"{CLOUDFLARE_AI_BASE}/{account_id}/ai/run/{model_id}"
+                payload = self._build_payload(model_id, visual_prompt, width, height)
+                try:
+                    resp = await client.post(url, headers=headers, json=payload)
+                    if resp.status_code >= 400:
+                        err_txt = _redact_key(resp.text[:220], api_token)
+                        logger.warning("Cloudflare AI %s HTTP %s: %s", model_id, resp.status_code, err_txt)
+                        last_error = f"HTTP {resp.status_code}"
+                        continue
 
-                for v_idx, payload in enumerate(variants):
-                    try:
-                        resp = await client.post(url, headers=headers, json=payload)
-                        if resp.status_code in (400, 422) and v_idx + 1 < len(variants):
-                            continue
-                        if resp.status_code >= 400:
-                            err_txt = _redact_key(resp.text[:220], api_key)
-                            logger.warning("Image candidate %s HTTP %s: %s", model_id, resp.status_code, err_txt)
-                            last_error = f"HTTP {resp.status_code}"
-                            break
+                    raw_bytes, parse_err = self._extract_image_bytes(resp)
+                    if not raw_bytes:
+                        last_error = parse_err or "Empty image bytes"
+                        logger.warning("Cloudflare AI %s parse issue: %s", model_id, last_error)
+                        continue
 
-                        data = resp.json()
-                        img_b64, filter_reason = _extract_b64_from_response(data)
-                        if filter_reason == "CONTENT_FILTERED":
-                            last_error = "Prompt triggered safety filter on one engine"
-                            break
-                        if not img_b64:
-                            last_error = "Empty image response"
-                            break
+                    mime_type, ext = _detect_image_mime(raw_bytes)
+                    filename = f"{_sanitize_slug(clean_prompt)}.{ext}"
+                    image_id = f"lumo-img-{uuid.uuid4().hex[:12]}"
 
-                        raw_bytes = base64.b64decode(img_b64)
-                        if len(raw_bytes) < 2048:
-                            last_error = "Generated image payload too small"
-                            break
+                    self._evict_expired()
+                    self._store[image_id] = StoredImageRecord(
+                        image_id=image_id,
+                        filename=filename,
+                        mime_type=mime_type,
+                        raw_bytes=raw_bytes,
+                        created_at=time.time(),
+                    )
 
-                        mime_type, ext = _detect_image_mime(raw_bytes)
-                        filename = f"{_sanitize_slug(clean_prompt)}.{ext}"
-                        image_id = f"lumo-img-{uuid.uuid4().hex[:12]}"
-
-                        self._evict_expired()
-                        self._store[image_id] = StoredImageRecord(
-                            image_id=image_id,
-                            filename=filename,
-                            mime_type=mime_type,
-                            raw_bytes=raw_bytes,
-                            created_at=time.time(),
-                        )
-
-                        return {
-                            "image_id": image_id,
-                            "filename": filename,
-                            "mime_type": mime_type,
-                            "aspect_ratio": ratio,
-                            "size_kb": round(len(raw_bytes) / 1024.0, 1),
-                            "download_url": f"/api/lumo/images?id={image_id}",
-                            "data_url": f"data:{mime_type};base64,{img_b64}",
-                            "caption": f"Generated HD image ({ratio})",
-                            "enhanced_prompt": visual_prompt[:300],
-                            "prompt": clean_prompt[:300],
-                            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-                        }
-                    except Exception as exc:
-                        last_error = _redact_key(str(exc), api_key)
-                        logger.warning("Image candidate %s error: %s", model_id, last_error)
-                        break
+                    b64_out = base64.b64encode(raw_bytes).decode("ascii")
+                    return {
+                        "image_id": image_id,
+                        "filename": filename,
+                        "mime_type": mime_type,
+                        "aspect_ratio": ratio,
+                        "size_kb": round(len(raw_bytes) / 1024.0, 1),
+                        "download_url": f"/api/lumo/images?id={image_id}",
+                        "data_url": f"data:{mime_type};base64,{b64_out}",
+                        "caption": f"Generated HD image ({ratio})",
+                        "enhanced_prompt": visual_prompt[:300],
+                        "prompt": clean_prompt[:300],
+                        "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                    }
+                except Exception as exc:
+                    last_error = _redact_key(str(exc), api_token)
+                    logger.warning("Cloudflare AI %s error: %s", model_id, last_error)
 
         raise RuntimeError(f"LUMO Image Studio is temporarily busy ({last_error[:120]}). Please tap Retry.")
 
 
-lumo_image_generator = NvidiaFluxImageGenerator()
+lumo_image_generator = CloudflareFluxImageGenerator()
 nano_banana_generator = lumo_image_generator

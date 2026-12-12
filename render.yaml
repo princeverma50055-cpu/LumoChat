@@ -35,8 +35,12 @@ services:
         value: "auto"
       - key: NVIDIA_API_KEY
         sync: false
-      - key: NVIDIA_IMAGE_MODEL
-        value: "black-forest-labs/flux-3-image-klein"
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: CLOUDFLARE_IMAGE_MODEL
+        value: "@cf/black-forest-labs/flux-1-schnell"
       - key: NVIDIA_VISION_MODEL_ID
         value: "meta/llama-3.2-90b-vision-instruct"
       - key: LUMO_INFERENCE_BASE_URL

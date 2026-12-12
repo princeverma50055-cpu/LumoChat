@@ -21,7 +21,6 @@ CLOUDFLARE_AI_BASE = "https://api.cloudflare.com/client/v4/accounts"
 DEFAULT_CF_IMAGE_MODELS = [
     "@cf/black-forest-labs/flux-1-schnell",
     "@cf/bytedance/stable-diffusion-xl-lightning",
-    "@cf/stabilityai/stable-diffusion-xl-base-1.0",
 ]
 
 ASPECT_DIMENSIONS: Dict[str, Tuple[int, int]] = {

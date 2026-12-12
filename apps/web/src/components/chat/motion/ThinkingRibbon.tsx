@@ -55,7 +55,7 @@ export const ThinkingRibbon: React.FC<ThinkingRibbonProps> = memo(
           {STAGE_META.map((stage, idx) => {
             const st = stages[stage.id] || { status: "idle" as const };
             return (
-              <React.Fragment key="{stage.id}">
+              <React.Fragment key={stage.id}>
                 <span
                   className="lumo-ribbon-stage"
                   data-status={st.status}

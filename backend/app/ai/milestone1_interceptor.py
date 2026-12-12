@@ -1,0 +1,364 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
+import uuid
+
+from app.ai.stream_persistence import (
+    SSE_HEARTBEAT_INTERVAL_SECONDS,
+    analyze_stream_completeness,
+    format_sse_event,
+    sse_stream_with_heartbeat,
+    stream_checkpoint_store,
+)
+from app.security.privacy_vault import EphemeralVaultSession, StreamingVaultRestorer
+
+logger = logging.getLogger("lumo.ai.m1_interceptor")
+
+
+def _parse_sse_block(block: str) -> Tuple[Optional[str], Optional[Dict[str, Any]], str]:
+    """Parses a raw SSE frame into (event_name, parsed_json_or_none, raw_block)."""
+    stripped = (block or "").strip()
+    if not stripped or stripped.startswith(":"):
+        return None, None, block
+
+    event_name: Optional[str] = None
+    data_lines: List[str] = []
+    for line in stripped.splitlines():
+        if line.startswith("event:"):
+            event_name = line[6:].strip()
+        elif line.startswith("data:"):
+            data_lines.append(line[5:].lstrip())
+
+    if not data_lines:
+        return event_name, None, block
+
+    raw_data = "\n".join(data_lines)
+    try:
+        parsed = json.loads(raw_data)
+        if isinstance(parsed, dict):
+            return event_name, parsed, block
+    except Exception:
+        pass
+    return event_name, None, block
+
+
+def _extract_routing_reason(parsed: Dict[str, Any]) -> Optional[str]:
+    """
+    Produces a single concise human line ONLY when the router switched models.
+    Never dumps raw router JSON into the chat UI.
+    """
+    explicit = parsed.get("routing_reason") or parsed.get("switch_reason")
+    switched = bool(parsed.get("switched") or parsed.get("model_switched"))
+    requested = str(parsed.get("requested_model") or "").strip()
+    selected = str(
+        parsed.get("selected_model")
+        or parsed.get("model")
+        or parsed.get("model_id")
+        or ""
+    ).strip()
+
+    if not switched and requested and selected and requested != selected:
+        switched = True
+
+    if not switched:
+        return None
+
+    display = str(parsed.get("display_name") or selected or "LUMO").strip()
+    if isinstance(explicit, str) and explicit.strip():
+        return f"{display}, because {explicit.strip().rstrip('.')}."
+    intent = str(parsed.get("intent") or parsed.get("reason") or "this task needs deeper capacity").strip()
+    return f"{display}, because {intent.rstrip('.')}."
+
+
+class Milestone1StreamInterceptor:
+    """
+    Wraps the live unified SSE chat pipeline with:
+      1. Ephemeral Indian Privacy Vault (masks PII pre-LLM, restores chunk-safely post-LLM)
+      2. 10s SSE keepalive heartbeats for >60s never-stop streams
+      3. Periodic + disconnect-safe partial answer checkpoints to Postgres (`lumo_chat_ledger`)
+      4. Completeness analysis & continuation seam markers (`<!--LUMO_PART_SEAM:N-->`)
+    """
+
+    def __init__(
+        self,
+        *,
+        conversation_id: str,
+        message_id: str,
+        vault: EphemeralVaultSession,
+        model_hint: str = "",
+    ) -> None:
+        self.conversation_id = conversation_id
+        self.message_id = message_id
+        self.vault = vault
+        self.restorer = StreamingVaultRestorer(vault)
+
+        self._safe_accumulated: List[str] = []
+        self._safe_char_len = 0
+        self._last_ckpt_len = 0
+        self._last_ckpt_ts = time.perf_counter()
+
+        self._model_id = model_hint
+        self._finish_reason = ""
+        self._continuation_count = 0
+        self._routing_reason: Optional[str] = None
+        self._sources: List[Dict[str, Any]] = []
+        self._firewall_emitted = False
+        self._completed = False
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
+
+    @classmethod
+    def from_payload(cls, payload: Any) -> "Milestone1StreamInterceptor":
+        """
+        Inspects incoming UnifiedChatRequest dynamically and redacts sensitive Indian PII
+        in-place before any model call executes.
+        """
+        vault = EphemeralVaultSession()
+
+        for attr in ("prompt", "message", "query", "text"):
+            val = getattr(payload, attr, None)
+            if isinstance(val, str) and val:
+                redacted = vault.redact_text(val)
+                if redacted != val:
+                    try:
+                        setattr(payload, attr, redacted)
+                    except Exception:
+                        pass
+
+        for list_attr in ("messages", "history", "conversation_history"):
+            items = getattr(payload, list_attr, None)
+            if isinstance(items, list) and items:
+                if isinstance(items[0], dict):
+                    try:
+                        setattr(payload, list_attr, vault.redact_messages(items))
+                    except Exception:
+                        pass
+                else:
+                    for item in items:
+                        c = getattr(item, "content", None)
+                        if isinstance(c, str) and c:
+                            r = vault.redact_text(c)
+                            if r != c:
+                                try:
+                                    setattr(item, "content", r)
+                                except Exception:
+                                    pass
+
+        conv_id = str(
+            getattr(payload, "conversation_id", None)
+            or getattr(payload, "session_id", None)
+            or f"conv-{uuid.uuid4().hex[:10]}"
+        ).strip()
+        model_hint = str(
+            getattr(payload, "model", None)
+            or getattr(payload, "model_slug", None)
+            or ""
+        ).strip()
+        msg_id = f"m1-{uuid.uuid4().hex[:14]}"
+
+        return cls(
+            conversation_id=conv_id,
+            message_id=msg_id,
+            vault=vault,
+            model_hint=model_hint,
+        )
+
+    def _schedule_checkpoint(self, status_label: str) -> None:
+        text_snapshot = "".join(self._safe_accumulated)
+        if not text_snapshot.strip():
+            return
+
+        async def _save() -> None:
+            try:
+                await stream_checkpoint_store.upsert_checkpoint(
+                    message_id=self.message_id,
+                    conversation_id=self.conversation_id,
+                    role="assistant",
+                    content=text_snapshot,
+                    status=status_label,
+                    model_id=self._model_id,
+                    finish_reason=self._finish_reason,
+                    continuation_count=self._continuation_count,
+                    routing_reason=self._routing_reason,
+                    firewall_summary=self.vault.get_public_summary(),
+                    sources=self._sources,
+                )
+            except Exception as exc:
+                logger.debug("Background checkpoint skipped: %s", exc)
+
+        task = asyncio.create_task(_save())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    async def _flush_final_checkpoint(self, status_label: str) -> None:
+        text_snapshot = "".join(self._safe_accumulated)
+        if not text_snapshot.strip():
+            return
+        try:
+            await asyncio.shield(
+                stream_checkpoint_store.upsert_checkpoint(
+                    message_id=self.message_id,
+                    conversation_id=self.conversation_id,
+                    role="assistant",
+                    content=text_snapshot,
+                    status=status_label,
+                    model_id=self._model_id,
+                    finish_reason=self._finish_reason or status_label,
+                    continuation_count=self._continuation_count,
+                    routing_reason=self._routing_reason,
+                    firewall_summary=self.vault.get_public_summary(),
+                    sources=self._sources,
+                )
+            )
+        except Exception as exc:
+            logger.warning("Final ledger checkpoint failed: %s", exc)
+
+    async def _intercept_inner(
+        self, raw_sse_gen: AsyncGenerator[str, None]
+    ) -> AsyncGenerator[str, None]:
+        fw_summary = self.vault.get_public_summary()
+
+        # Emit immediate firewall telemetry if Indian PII was vaulted pre-stream
+        if fw_summary["redacted_count"] > 0:
+            self._firewall_emitted = True
+            yield format_sse_event(
+                "pipeline_firewall",
+                {
+                    "status": "redacted",
+                    "message_id": self.message_id,
+                    "conversation_id": self.conversation_id,
+                    **fw_summary,
+                },
+            )
+
+        cancelled = False
+        errored = False
+        try:
+            async for raw_frame in raw_sse_gen:
+                event_name, parsed, _ = _parse_sse_block(raw_frame)
+
+                if not event_name or parsed is None:
+                    yield raw_frame
+                    continue
+
+                # 1. Firewall event enrichment
+                if event_name == "pipeline_firewall":
+                    merged = {**parsed, **fw_summary, "message_id": self.message_id}
+                    self._firewall_emitted = True
+                    yield format_sse_event(event_name, merged)
+                    continue
+
+                # 2. Routing telemetry (extract concise switch reason only)
+                if event_name == "pipeline_routing":
+                    sel = parsed.get("selected_model") or parsed.get("model") or parsed.get("model_id")
+                    if sel:
+                        self._model_id = str(sel)
+                    reason = _extract_routing_reason(parsed)
+                    if reason:
+                        self._routing_reason = reason
+                        parsed["routing_reason_line"] = reason
+                    yield format_sse_event(event_name, parsed)
+                    continue
+
+                # 3. Sources capture for post-refresh persistence
+                if event_name == "sources":
+                    items = parsed.get("sources") or parsed.get("items") or []
+                    if isinstance(items, list):
+                        self._sources = [x for x in items if isinstance(x, dict)][:30]
+                    yield format_sse_event(event_name, parsed)
+                    continue
+
+                # 4. Seamless Continuation Seam tracking
+                if event_name == "continuation":
+                    part_num = int(parsed.get("part") or (self._continuation_count + 2))
+                    self._continuation_count = max(self._continuation_count, part_num - 1)
+                    seam_marker = f"\n\n<!--LUMO_PART_SEAM:{part_num}-->\n\n"
+                    self._safe_accumulated.append(seam_marker)
+                    self._safe_char_len += len(seam_marker)
+                    self._schedule_checkpoint("streaming")
+                    parsed["part"] = part_num
+                    parsed["message_id"] = self.message_id
+                    yield format_sse_event(event_name, parsed)
+                    continue
+
+                # 5. Live token stream: store REDACTED text in ledger, emit RESTORED text to user
+                if event_name in ("token", "delta", "chunk"):
+                    delta = parsed.get("delta")
+                    if isinstance(delta, str) and delta:
+                        self._safe_accumulated.append(delta)
+                        self._safe_char_len += len(delta)
+                        if parsed.get("model") and not self._model_id:
+                            self._model_id = str(parsed["model"])
+
+                        now = time.perf_counter()
+                        if (self._safe_char_len - self._last_ckpt_len) >= 800 or (
+                            now - self._last_ckpt_ts
+                        ) >= 2.5:
+                            self._last_ckpt_len = self._safe_char_len
+                            self._last_ckpt_ts = now
+                            self._schedule_checkpoint("streaming")
+
+                        restored_delta = self.restorer.feed(delta)
+                        if not restored_delta:
+                            continue
+                        parsed["delta"] = restored_delta
+                        yield format_sse_event(event_name, parsed)
+                        continue
+
+                # 6. Completion: flush restorer tail, verify completeness, persist ledger
+                if event_name in ("done", "pipeline_complete"):
+                    tail_delta = self.restorer.flush()
+                    if tail_delta:
+                        yield format_sse_event(
+                            "token",
+                            {"delta": tail_delta, "model": self._model_id},
+                        )
+
+                    self._finish_reason = str(
+                        parsed.get("finish_reason") or self._finish_reason or "stop"
+                    )
+                    if isinstance(parsed.get("continuation_count"), int):
+                        self._continuation_count = max(
+                            self._continuation_count, int(parsed["continuation_count"])
+                        )
+                    is_complete, comp_reason = analyze_stream_completeness(
+                        "".join(self._safe_accumulated), self._finish_reason
+                    )
+                    parsed["message_id"] = self.message_id
+                    parsed["conversation_id"] = self.conversation_id
+                    parsed["continuation_count"] = self._continuation_count
+                    parsed["completeness"] = {"complete": is_complete, "reason": comp_reason}
+                    parsed["firewall"] = fw_summary
+                    if self._routing_reason:
+                        parsed["routing_reason_line"] = self._routing_reason
+
+                    self._completed = True
+                    await self._flush_final_checkpoint("complete" if is_complete else "partial")
+                    yield format_sse_event(event_name, parsed)
+                    continue
+
+                yield raw_frame
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        except Exception:
+            errored = True
+            raise
+        finally:
+            if not self._completed and self._safe_char_len > 0:
+                final_status = "aborted" if cancelled else ("partial" if errored else "partial")
+                await self._flush_final_checkpoint(final_status)
+            self.vault.wipe()
+
+    def wrap_sse_stream(
+        self,
+        raw_sse_gen: AsyncGenerator[str, None],
+        heartbeat_seconds: float = SSE_HEARTBEAT_INTERVAL_SECONDS,
+    ) -> AsyncGenerator[str, None]:
+        return sse_stream_with_heartbeat(
+            self._intercept_inner(raw_sse_gen),
+            heartbeat_seconds=heartbeat_seconds,
+        )

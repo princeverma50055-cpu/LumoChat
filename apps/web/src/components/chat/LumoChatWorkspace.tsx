@@ -1,6 +1,12 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import {
+  ThinkingRibbon,
+  PrivacyLockBadge,
+  SocketRecoveryBar,
+  useReducedMotion,
+} from "./motion";
 import { useRouter } from "next/navigation";
 import { LUMO_OFFICIAL_MODELS } from "@lumo/types";
 import type { ThemeMode } from "@lumo/types";
@@ -1284,6 +1290,7 @@ export const LumoChatWorkspace: React.FC<{
   const [input, setInput] = useState("");
   const [toast, setToast] = useState<string | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
+  useReducedMotion();
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1323,6 +1330,11 @@ export const LumoChatWorkspace: React.FC<{
     streamingReasoning,
     continuationPart,
     isStreaming,
+    ribbonStages,
+    activeRoutingReason,
+    activeFirewallSummary,
+    socketDropState,
+    clearSocketDrop,
     processingStage,
     error,
     lastFailedRequest,
@@ -4054,7 +4066,18 @@ export const LumoChatWorkspace: React.FC<{
           )}
 
           {/* + Attachment & Quick-Tool Popover */}
-          {plusOpen && (
+          {socketDropState !== "idle" && !isStreaming && (
+  <div style={{ maxWidth: 780, margin: '0 auto 8px', padding: '0 12px' }}>
+    <SocketRecoveryBar
+      state={socketDropState}
+      onContinue={() => {
+        clearSocketDrop();
+        void sendMessage("Continue seamlessly from the exact last sentence without repeating anything.");
+      }}
+    />
+  </div>
+)}
+{plusOpen && (
             <div
               className="lumo-modal-card"
               style={{

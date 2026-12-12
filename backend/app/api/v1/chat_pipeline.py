@@ -9,6 +9,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
+from app.ai.milestone1_interceptor import Milestone1StreamInterceptor
 from pydantic import BaseModel, Field
 
 from app.ai.chat_pipeline import unified_chat_pipeline
@@ -75,6 +76,7 @@ async def stream_unified_chat(payload: UnifiedChatRequest, request: Request):
       Stage 4: Shared NVIDIA Nemotron 3 Ultra Streaming + Vision + Live Search + Continuation
     Emits SSE `: ping` heartbeats every 10s so proxies never time out idle thinking gaps.
     """
+    m1_interceptor = Milestone1StreamInterceptor.from_payload(payload)
     effective_prompt = (payload.prompt or "").strip()
     if not effective_prompt and not payload.attachments:
         raise HTTPException(
@@ -180,7 +182,7 @@ async def stream_unified_chat(payload: UnifiedChatRequest, request: Request):
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(
-        event_generator(),
+        m1_interceptor.wrap_sse_stream(event_generator()),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache, no-transform",

@@ -1,6 +1,16 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect } from "react";
+import {
+  INITIAL_RIBBON_STATE,
+  createActiveRibbonStart,
+  reduceRibbonEvent,
+  extractRoutingReasonLine,
+  extractFirewallSummary,
+  persistLedgerCheckpoint,
+  type ThinkingRibbonState,
+  type FirewallSummary,
+} from "@/components/chat/motion";
 import { consumeSseStream } from "../lib/sse";
 
 export type ResponseLengthMode = "short" | "balanced" | "detailed";
@@ -25,6 +35,8 @@ export interface ChatMessageNode {
   content: string;
   reasoning_content?: string;
   continuation_count?: number;
+  firewall_summary?: FirewallSummary;
+  routing_reason?: string | null;
   finish_reason?: string;
   token_count: number;
   latency_ms?: number | null;
@@ -170,6 +182,10 @@ export function useLumoChat({
   const [streamingContent, setStreamingContent] = useState("");
   const [streamingReasoning, setStreamingReasoning] = useState("");
   const [continuationPart, setContinuationPart] = useState<number | null>(null);
+  const [ribbonStages, setRibbonStages] = useState<ThinkingRibbonState>(INITIAL_RIBBON_STATE);
+  const [activeRoutingReason, setActiveRoutingReason] = useState<string | null>(null);
+  const [activeFirewallSummary, setActiveFirewallSummary] = useState<FirewallSummary | null>(null);
+  const [socketDropState, setSocketDropState] = useState<"idle" | "reconnecting" | "dropped">("idle");
   const [isStreaming, setIsStreaming] = useState(false);
   const [processingStage, setProcessingStage] = useState<string>("LUMO thinking…");
   const [error, setError] = useState<string | null>(null);
@@ -397,6 +413,10 @@ export function useLumoChat({
       const activeProject = projects.find((p) => p.id === activeProjectId);
       const ctrl = new AbortController();
       abortRef.current = ctrl;
+      setRibbonStages(createActiveRibbonStart());
+      setActiveRoutingReason(null);
+      setActiveFirewallSummary(null);
+      setSocketDropState("idle");
       const t0 = Date.now();
 
       let accumulated = "";
@@ -478,7 +498,22 @@ export function useLumoChat({
 
                 try {
                   const parsed = JSON.parse(payload);
-                  if (event === "reasoning") {
+                                  setRibbonStages((prev) => reduceRibbonEvent(prev, event, parsed as Record<string, unknown>));
+                if (event === "pipeline_firewall" || event === "pipeline_complete") {
+                  const fw = extractFirewallSummary(parsed as Record<string, unknown>);
+                  if (fw) setActiveFirewallSummary(fw);
+                }
+                if (event === "pipeline_routing" || event === "pipeline_failover" || event === "pipeline_complete") {
+                  const rr = extractRoutingReasonLine(parsed as Record<string, unknown>);
+                  if (rr) setActiveRoutingReason(rr);
+                }
+                if (event === "error" && !ctrl.signal.aborted) {
+                  setSocketDropState("dropped");
+                }
+                if (event === "done" || event === "pipeline_complete") {
+                  setSocketDropState("idle");
+                }
+                if (event === "reasoning") {
                     const rDelta = String(parsed?.delta ?? "");
                     if (rDelta) {
                       accumulatedReasoning += rDelta;
@@ -1216,6 +1251,12 @@ export function useLumoChat({
     streamingContent,
     streamingReasoning,
     continuationPart,
+    ribbonStages,
+    activeRoutingReason,
+    activeFirewallSummary,
+    socketDropState,
+    clearSocketDrop: () => setSocketDropState("idle"),
+    persistLedgerCheckpoint,
     isStreaming,
     processingStage,
     isLoadingWorkspace,

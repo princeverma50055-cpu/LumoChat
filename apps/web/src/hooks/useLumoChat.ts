@@ -16,6 +16,7 @@ import {
   type RecalledMemoryItem,
   type MemoryTurnNotice,
   type ConnectorActionProposal,
+  type ScheduledTaskItem,
 } from "@/components/chat/motion";
 import { consumeSseStream } from "../lib/sse";
 
@@ -199,6 +200,22 @@ export function useLumoChat({
   const [recalledMemories, setRecalledMemories] = useState<RecalledMemoryItem[]>([]);
   const [memoryNotice, setMemoryNotice] = useState<MemoryTurnNotice | null>(null);
   const [connectorProposals, setConnectorProposals] = useState<ConnectorActionProposal[]>([]);
+  const [scheduledTasks, setScheduledTasks] = useState<ScheduledTaskItem[]>([]);
+
+  useEffect(() => {
+    if (!activeConversationId) return;
+    let alive = true;
+    fetch(`/api/lumo/ist-scheduler?mode=tasks&conversation_id=${encodeURIComponent(activeConversationId)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (alive && Array.isArray(d?.tasks)) {
+          setScheduledTasks(d.tasks as ScheduledTaskItem[]);
+        }
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [activeConversationId]);
+
 
   useEffect(() => {
     if (!activeConversationId) return;
@@ -576,6 +593,12 @@ export function useLumoChat({
                     forgotten_count: Array.isArray(rec.forgotten_memories) ? rec.forgotten_memories.length : 0,
                     rejected_pii: Boolean(rec.rejected_pii),
                   });
+                }
+                if (event === "scheduled_task" && parsed && typeof parsed === "object") {
+                  const t = parsed as unknown as ScheduledTaskItem;
+                  if (t.task_id) {
+                    setScheduledTasks((prev) => [t, ...prev.filter((x) => x.task_id !== t.task_id)]);
+                  }
                 }
                 if (event === "connector_action" && parsed && typeof parsed === "object") {
                   const prop = parsed as unknown as ConnectorActionProposal;
@@ -1342,6 +1365,8 @@ export function useLumoChat({
     memoryNotice,
     connectorProposals,
     setConnectorProposals,
+    scheduledTasks,
+    setScheduledTasks,
     isStreaming,
     processingStage,
     isLoadingWorkspace,

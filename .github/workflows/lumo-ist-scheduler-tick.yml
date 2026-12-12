@@ -1,0 +1,21 @@
+name: LUMO IST Scheduler Tick
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake Render & run due IST scheduled tasks
+        env:
+          TICK_URL: ${{ secrets.LUMO_SCHEDULER_TICK_URL }}
+          TICK_SECRET: ${{ secrets.LUMO_SCHEDULER_TICK_SECRET }}
+        run: |
+          if [ -z "$TICK_URL" ]; then
+            echo "LUMO_SCHEDULER_TICK_URL not set yet — skipping tick."
+            exit 0
+          fi
+          curl -fsS -X POST "$TICK_URL"             -H "Content-Type: application/json"             -H "X-Scheduler-Secret: $TICK_SECRET"

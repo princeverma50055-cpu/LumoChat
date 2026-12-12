@@ -15,6 +15,9 @@ import {
   LivingOrb,
   VoiceSheet,
   useNeuralVoiceEngine,
+  ScheduledTasksCard,
+  ReducedMotionToggle,
+  HinglishQuickPrompts,
 } from "./motion";
 import { useRouter } from "next/navigation";
 import { LUMO_OFFICIAL_MODELS } from "@lumo/types";
@@ -1353,6 +1356,8 @@ export const LumoChatWorkspace: React.FC<{
     memoryNotice,
     connectorProposals,
     setConnectorProposals,
+    scheduledTasks,
+    setScheduledTasks,
     processingStage,
     error,
     lastFailedRequest,
@@ -4094,10 +4099,17 @@ export const LumoChatWorkspace: React.FC<{
           )}
 
           {/* + Attachment & Quick-Tool Popover */}
-          {!isStreaming && (liveSources.length > 0 || claimVerification || recalledMemories.length > 0 || memoryNotice || connectorProposals.length > 0) && (
+          {!isStreaming && (liveSources.length > 0 || claimVerification || recalledMemories.length > 0 || memoryNotice || connectorProposals.length > 0 || scheduledTasks.length > 0) && (
   <div style={{ maxWidth: 780, margin: "0 auto 8px", padding: "0 12px" }}>
     <CitationChips sources={liveSources} />
     <ClaimVerificationBar result={claimVerification} />
+    <ScheduledTasksCard
+      tasks={scheduledTasks}
+      onToggleStatus={(id, st) =>
+        setScheduledTasks((prev) => prev.map((x) => (x.task_id === id ? { ...x, status: st } : x)))
+      }
+      onDelete={(id) => setScheduledTasks((prev) => prev.filter((x) => x.task_id !== id))}
+    />
     <ConnectorConfirmCards
       proposals={connectorProposals}
       onUpdated={(upd) =>
@@ -4126,6 +4138,7 @@ export const LumoChatWorkspace: React.FC<{
   </div>
 )}
 <div style={{ maxWidth: 780, margin: "0 auto 6px", padding: "0 12px", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8 }}>
+  <ReducedMotionToggle />
   <LivingOrb
     state={neuralVoice.orbState}
     amplitudeRef={neuralVoice.amplitudeRef}
@@ -4151,6 +4164,10 @@ export const LumoChatWorkspace: React.FC<{
   onStopListening={neuralVoice.stopListeningAndSend}
   onStopSpeaking={neuralVoice.stopSpeakingImmediately}
   onClose={neuralVoice.closeVoiceSheet}
+/>
+<HinglishQuickPrompts
+  visible={activeBranch.length === 0 && !isStreaming}
+  onSelect={(txt) => void sendMessage(txt)}
 />
 <ConnectorConnectRow visible={plusOpen} />
 {plusOpen && (

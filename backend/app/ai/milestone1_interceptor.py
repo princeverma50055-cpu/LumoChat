@@ -17,6 +17,7 @@ from app.ai.stream_persistence import (
 from app.security.privacy_vault import EphemeralVaultSession, StreamingVaultRestorer
 from app.memory.unified_pgvector_memory import unified_memory_store
 from app.connectors.store import connector_store
+from app.scheduler.ist_scheduler import ist_scheduler, parse_ist_schedule
 from app.ai.milestone2_agent import (
     browse_page,
     check_claims_against_sources,
@@ -335,6 +336,22 @@ class Milestone1StreamInterceptor:
                             break
         except Exception as mem_exc:
             logger.warning("Unified memory turn hook skipped: %s", mem_exc)
+
+        # Milestone 6: Detect natural Hinglish/English IST schedule requests -> save persistently in Postgres
+        try:
+            parsed_sched = parse_ist_schedule(self._clean_prompt)
+            if parsed_sched:
+                h_ist, m_ist, _ = parsed_sched
+                task_row = await ist_scheduler.create_task(
+                    user_id=self.user_id,
+                    conversation_id=self.conversation_id,
+                    prompt=self._clean_prompt,
+                    hour_ist=h_ist,
+                    minute_ist=m_ist,
+                )
+                yield format_sse_event("scheduled_task", task_row)
+        except Exception as sched_exc:
+            logger.debug("IST scheduler auto-detect skipped: %s", sched_exc)
 
         # Milestone 4: Detect write/outbound connector intents -> persist Confirm/Cancel card (NO auto side effects)
         try:

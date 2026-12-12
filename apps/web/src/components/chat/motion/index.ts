@@ -39,3 +39,4 @@ export { ConnectorConnectRow, ConnectorConfirmCards, type ConnectorStatusItem, t
 export { useNeuralVoiceEngine, type OrbState, type VoiceProfile, type NeuralVoiceStatus } from "./useNeuralVoiceEngine";
 export { LivingOrb, type LivingOrbProps } from "./LivingOrb";
 export { VoiceSheet, type VoiceSheetProps } from "./VoiceSheet";
+export { ScheduledTasksCard, ReducedMotionToggle, HinglishQuickPrompts, type ScheduledTaskItem } from "./SchedulerAndPolish";

@@ -36,3 +36,6 @@ export { ClaimVerificationBar, type ClaimItem, type ClaimVerificationResult } fr
 export { compressImageForVision, type CompressedImageResult } from "./imageCompressor";
 export { MemoryUsedPill, type RecalledMemoryItem, type MemoryTurnNotice, type MemoryUsedPillProps } from "./MemoryUsedPill";
 export { ConnectorConnectRow, ConnectorConfirmCards, type ConnectorStatusItem, type ConnectorActionProposal } from "./ConnectorCards";
+export { useNeuralVoiceEngine, type OrbState, type VoiceProfile, type NeuralVoiceStatus } from "./useNeuralVoiceEngine";
+export { LivingOrb, type LivingOrbProps } from "./LivingOrb";
+export { VoiceSheet, type VoiceSheetProps } from "./VoiceSheet";

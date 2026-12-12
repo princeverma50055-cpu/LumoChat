@@ -71,6 +71,7 @@ from app.api.v1 import ledger as ledger_v1
 from app.api.v1 import tools_agent as tools_agent_v1
 from app.api.v1 import unified_memory as unified_memory_v1
 from app.api.v1 import connectors as connectors_v1
+from app.api.v1 import neural_voice as neural_voice_v1
 from app.api.v1 import firewall as firewall_v1
 from app.api.v1 import hallucination as hallucination_v1
 from app.api.v1 import mcp as mcp_v1
@@ -306,6 +307,7 @@ def create_lumo_app() -> FastAPI:
     app.include_router(tools_agent_v1.router, prefix="/api/v1")
     app.include_router(unified_memory_v1.router, prefix="/api/v1")
     app.include_router(connectors_v1.router, prefix="/api/v1")
+    app.include_router(neural_voice_v1.router, prefix="/api/v1")
 
     @app.get("/", tags=["Discovery"])
     async def root_discovery() -> dict:

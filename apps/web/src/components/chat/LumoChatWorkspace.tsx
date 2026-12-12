@@ -12,6 +12,9 @@ import {
   MemoryUsedPill,
   ConnectorConnectRow,
   ConnectorConfirmCards,
+  LivingOrb,
+  VoiceSheet,
+  useNeuralVoiceEngine,
 } from "./motion";
 import { useRouter } from "next/navigation";
 import { LUMO_OFFICIAL_MODELS } from "@lumo/types";
@@ -1380,6 +1383,16 @@ export const LumoChatWorkspace: React.FC<{
     saveResponse,
   } = useLumoChat({ conversationId, initialMessages });
 
+
+  const neuralVoice = useNeuralVoiceEngine({
+    isThinking: isStreaming,
+    onFinalTranscript: (transcript) => {
+      if (transcript.trim()) void sendMessage(transcript.trim());
+    },
+    onBargeIn: () => {
+      stopGeneration();
+    },
+  });
   // Dedicated Neural Live Voice & Read-Aloud Hook
   const {
     voiceTalkOpen,
@@ -4112,6 +4125,33 @@ export const LumoChatWorkspace: React.FC<{
     />
   </div>
 )}
+<div style={{ maxWidth: 780, margin: "0 auto 6px", padding: "0 12px", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8 }}>
+  <LivingOrb
+    state={neuralVoice.orbState}
+    amplitudeRef={neuralVoice.amplitudeRef}
+    size={36}
+    title="Open LUMO Live Neural Voice"
+    onClick={() => {
+      neuralVoice.unlockAudioOnTap();
+      neuralVoice.setSheetOpen(true);
+    }}
+  />
+</div>
+<VoiceSheet
+  open={neuralVoice.sheetOpen}
+  orbState={neuralVoice.orbState}
+  voiceId={neuralVoice.voiceId}
+  onVoiceChange={neuralVoice.setVoiceId}
+  liveCaption={neuralVoice.liveCaption}
+  statusNotice={neuralVoice.statusNotice}
+  voiceStatus={neuralVoice.voiceStatus}
+  amplitudeRef={neuralVoice.amplitudeRef}
+  barsRef={neuralVoice.barsRef}
+  onStartListening={() => void neuralVoice.startListening()}
+  onStopListening={neuralVoice.stopListeningAndSend}
+  onStopSpeaking={neuralVoice.stopSpeakingImmediately}
+  onClose={neuralVoice.closeVoiceSheet}
+/>
 <ConnectorConnectRow visible={plusOpen} />
 {plusOpen && (
             <div

@@ -15,6 +15,12 @@ from app.ai.stream_persistence import (
     stream_checkpoint_store,
 )
 from app.security.privacy_vault import EphemeralVaultSession, StreamingVaultRestorer
+from app.ai.milestone2_agent import (
+    browse_page,
+    check_claims_against_sources,
+    extract_public_urls,
+)
+
 
 logger = logging.getLogger("lumo.ai.m1_interceptor")
 
@@ -90,6 +96,8 @@ class Milestone1StreamInterceptor:
         message_id: str,
         vault: EphemeralVaultSession,
         model_hint: str = "",
+        payload_ref: Any = None,
+        prompt_urls: Optional[List[str]] = None,
     ) -> None:
         self.conversation_id = conversation_id
         self.message_id = message_id
@@ -109,6 +117,8 @@ class Milestone1StreamInterceptor:
         self._firewall_emitted = False
         self._completed = False
         self._bg_tasks: set[asyncio.Task[Any]] = set()
+        self._payload_ref = payload_ref
+        self._prompt_urls: List[str] = list(prompt_urls or [])
 
     @classmethod
     def from_payload(cls, payload: Any) -> "Milestone1StreamInterceptor":
@@ -159,11 +169,20 @@ class Milestone1StreamInterceptor:
         ).strip()
         msg_id = f"m1-{uuid.uuid4().hex[:14]}"
 
+        raw_prompt = str(
+            getattr(payload, "prompt", None)
+            or getattr(payload, "message", None)
+            or getattr(payload, "query", None)
+            or ""
+        )
+        prompt_urls = extract_public_urls(raw_prompt, limit=2)
         return cls(
             conversation_id=conv_id,
             message_id=msg_id,
             vault=vault,
             model_hint=model_hint,
+            payload_ref=payload,
+            prompt_urls=prompt_urls,
         )
 
     def _schedule_checkpoint(self, status_label: str) -> None:
@@ -233,6 +252,96 @@ class Milestone1StreamInterceptor:
                     **fw_summary,
                 },
             )
+
+        # Milestone 2: Auto-browse direct public URLs in prompt with live tool_trace + sources
+        if self._prompt_urls:
+            browsed_contexts: List[str] = []
+            for url_idx, target_url in enumerate(self._prompt_urls, start=1):
+                trace_id = f"browse-{url_idx}-{uuid.uuid4().hex[:6]}"
+                yield format_sse_event(
+                    "tool_trace",
+                    {
+                        "id": trace_id,
+                        "tool": "browse_page",
+                        "label": "Browse Page",
+                        "status": "running",
+                        "summary": f"Fetching {target_url[:70]}",
+                        "input": {"url": target_url},
+                    },
+                )
+                res = await browse_page(target_url)
+                if res.get("ok"):
+                    src_entry = {
+                        "index": len(self._sources) + 1,
+                        "title": res["title"],
+                        "url": res["url"],
+                        "domain": res["domain"],
+                        "snippet": res["snippet"],
+                        "text": res.get("text", "")[:2200],
+                    }
+                    self._sources.append(src_entry)
+                    browsed_contexts.append(
+                        f"[Source {src_entry['index']}: {src_entry['title']} ({src_entry['url']})]\n{res.get('text', '')[:2000]}"
+                    )
+                    yield format_sse_event(
+                        "tool_trace",
+                        {
+                            "id": trace_id,
+                            "tool": "browse_page",
+                            "label": "Browse Page",
+                            "status": "done",
+                            "duration_ms": res.get("duration_ms", 0),
+                            "summary": f"Read {res['domain']} ({len(res.get('text', ''))} chars)",
+                            "input": {"url": target_url},
+                            "output": {
+                                "title": res["title"],
+                                "domain": res["domain"],
+                                "snippet": res["snippet"],
+                                "screenshot_note": res.get("screenshot_note"),
+                            },
+                        },
+                    )
+                else:
+                    yield format_sse_event(
+                        "tool_trace",
+                        {
+                            "id": trace_id,
+                            "tool": "browse_page",
+                            "label": "Browse Page",
+                            "status": "error",
+                            "duration_ms": res.get("duration_ms", 0),
+                            "summary": f"Could not fetch URL: {res.get('error', 'unknown')}",
+                            "input": {"url": target_url},
+                            "output": {"error": res.get("error")},
+                        },
+                    )
+
+            if self._sources:
+                yield format_sse_event(
+                    "sources",
+                    {
+                        "sources": [
+                            {k: v for k, v in s.items() if k != "text"}
+                            for s in self._sources
+                        ],
+                        "web_search_offline": False,
+                    },
+                )
+                # Ground upstream LLM prompt with fetched public page context
+                if self._payload_ref is not None and browsed_contexts:
+                    for attr in ("prompt", "message", "query"):
+                        cur = getattr(self._payload_ref, attr, None)
+                        if isinstance(cur, str) and cur:
+                            grounded = (
+                                cur
+                                + "\n\n[LIVE FETCHED WEB CONTEXT — cite using [1], [2]]:\n"
+                                + "\n\n".join(browsed_contexts)
+                            )
+                            try:
+                                setattr(self._payload_ref, attr, grounded)
+                            except Exception:
+                                pass
+                            break
 
         cancelled = False
         errored = False
@@ -335,6 +444,11 @@ class Milestone1StreamInterceptor:
                     if self._routing_reason:
                         parsed["routing_reason_line"] = self._routing_reason
 
+                    claim_report = check_claims_against_sources(
+                        "".join(self._safe_accumulated), self._sources
+                    )
+                    parsed["claim_verification"] = claim_report
+                    yield format_sse_event("claim_verification", claim_report)
                     self._completed = True
                     await self._flush_final_checkpoint("complete" if is_complete else "partial")
                     yield format_sse_event(event_name, parsed)

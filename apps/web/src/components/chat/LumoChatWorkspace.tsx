@@ -6,6 +6,9 @@ import {
   PrivacyLockBadge,
   SocketRecoveryBar,
   useReducedMotion,
+  ToolTraceList,
+  CitationChips,
+  ClaimVerificationBar,
 } from "./motion";
 import { useRouter } from "next/navigation";
 import { LUMO_OFFICIAL_MODELS } from "@lumo/types";
@@ -1335,6 +1338,10 @@ export const LumoChatWorkspace: React.FC<{
     activeFirewallSummary,
     socketDropState,
     clearSocketDrop,
+    toolTraces,
+    liveSources,
+    claimVerification,
+    visionError,
     processingStage,
     error,
     lastFailedRequest,
@@ -4066,7 +4073,13 @@ export const LumoChatWorkspace: React.FC<{
           )}
 
           {/* + Attachment & Quick-Tool Popover */}
-          {socketDropState !== "idle" && !isStreaming && (
+          {!isStreaming && (liveSources.length > 0 || claimVerification) && (
+  <div style={{ maxWidth: 780, margin: "0 auto 8px", padding: "0 12px" }}>
+    <CitationChips sources={liveSources} />
+    <ClaimVerificationBar result={claimVerification} />
+  </div>
+)}
+{socketDropState !== "idle" && !isStreaming && (
   <div style={{ maxWidth: 780, margin: '0 auto 8px', padding: '0 12px' }}>
     <SocketRecoveryBar
       state={socketDropState}

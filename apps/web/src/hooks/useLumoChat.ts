@@ -10,6 +10,9 @@ import {
   persistLedgerCheckpoint,
   type ThinkingRibbonState,
   type FirewallSummary,
+  type ToolTraceItem,
+  type CitationSource,
+  type ClaimVerificationResult,
 } from "@/components/chat/motion";
 import { consumeSseStream } from "../lib/sse";
 
@@ -186,6 +189,10 @@ export function useLumoChat({
   const [activeRoutingReason, setActiveRoutingReason] = useState<string | null>(null);
   const [activeFirewallSummary, setActiveFirewallSummary] = useState<FirewallSummary | null>(null);
   const [socketDropState, setSocketDropState] = useState<"idle" | "reconnecting" | "dropped">("idle");
+  const [toolTraces, setToolTraces] = useState<ToolTraceItem[]>([]);
+  const [liveSources, setLiveSources] = useState<CitationSource[]>([]);
+  const [claimVerification, setClaimVerification] = useState<ClaimVerificationResult | null>(null);
+  const [visionError, setVisionError] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [processingStage, setProcessingStage] = useState<string>("LUMO thinking…");
   const [error, setError] = useState<string | null>(null);
@@ -417,6 +424,10 @@ export function useLumoChat({
       setActiveRoutingReason(null);
       setActiveFirewallSummary(null);
       setSocketDropState("idle");
+      setToolTraces([]);
+      setLiveSources([]);
+      setClaimVerification(null);
+      setVisionError(null);
       const t0 = Date.now();
 
       let accumulated = "";
@@ -509,6 +520,28 @@ export function useLumoChat({
                 }
                 if (event === "error" && !ctrl.signal.aborted) {
                   setSocketDropState("dropped");
+                }
+                if (event === "tool_trace" && parsed && typeof parsed === "object") {
+                  const item = parsed as unknown as ToolTraceItem;
+                  if (item.id && item.tool) {
+                    setToolTraces((prev) => {
+                      const idx = prev.findIndex((x) => x.id === item.id);
+                      if (idx >= 0) { const copy = [...prev]; copy[idx] = { ...copy[idx], ...item }; return copy; }
+                      return [...prev, item];
+                    });
+                  }
+                }
+                if (event === "sources" && parsed && typeof parsed === "object") {
+                  const rawList = (parsed as Record<string, unknown>).sources ?? (parsed as Record<string, unknown>).items;
+                  if (Array.isArray(rawList)) {
+                    setLiveSources(rawList.filter((x): x is CitationSource => Boolean(x && typeof x === 'object' && 'url' in x)));
+                  }
+                }
+                if (event === "claim_verification" && parsed && typeof parsed === "object") {
+                  setClaimVerification(parsed as unknown as ClaimVerificationResult);
+                }
+                if (event === "vision_error" && parsed && typeof parsed === "object") {
+                  setVisionError(String((parsed as Record<string, unknown>).detail || "Image could not be analyzed by vision model."));
                 }
                 if (event === "done" || event === "pipeline_complete") {
                   setSocketDropState("idle");
@@ -1257,6 +1290,10 @@ export function useLumoChat({
     socketDropState,
     clearSocketDrop: () => setSocketDropState("idle"),
     persistLedgerCheckpoint,
+    toolTraces,
+    liveSources,
+    claimVerification,
+    visionError,
     isStreaming,
     processingStage,
     isLoadingWorkspace,

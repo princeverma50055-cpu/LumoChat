@@ -29,3 +29,8 @@ export {
   fetchConversationLedger,
   type LedgerEntryRecord,
 } from "./useMilestone1Controller";
+
+export { ToolTraceList, type ToolTraceItem, type ToolTraceListProps } from "./ToolTraceList";
+export { CitationChips, type CitationSource, type CitationChipsProps } from "./CitationChips";
+export { ClaimVerificationBar, type ClaimItem, type ClaimVerificationResult } from "./ClaimVerificationBar";
+export { compressImageForVision, type CompressedImageResult } from "./imageCompressor";

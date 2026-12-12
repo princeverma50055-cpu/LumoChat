@@ -21,6 +21,7 @@ import {
 import {
   IN_CHAT_TOOL_PLACEHOLDERS,
   isNaturalFileCreationPrompt,
+  isNaturalImageGenerationPrompt,
   useLumoInChatTools,
 } from "../../hooks/useLumoInChatTools";
 import { BranchSelector } from "./BranchSelector";
@@ -74,7 +75,8 @@ type StudioToolId =
   | "eval_arena"
   | "firewall"
   | "model_hub"
-  | "file_creator";
+  | "file_creator"
+  | "image_gen";
 
 type VisualTheme = "default" | "research" | "canvas" | "council" | "shield" | "data";
 
@@ -187,6 +189,7 @@ const STUDIO_TOOLS: StudioToolMeta[] = [
   { id: "firewall", num: 19, icon: "🔐", label: "PII Firewall", shortDesc: "DPDP PII vault & prompt injection guard", category: "trust" },
   { id: "model_hub", num: 20, icon: "🚀", label: "Model Hub", shortDesc: "VRAM calculator & 1-click GPU cluster deploy", category: "trust" },
   { id: "file_creator", num: 21, icon: "📄", label: "Create Any File", shortDesc: "Research & generate downloadable PDF, DOCX, XLSX, PPTX, CSV, TXT, ZIP", category: "studio" },
+  { id: "image_gen", num: 22, icon: "🖼️", label: "Image Studio", shortDesc: "Generate & edit HD images, logos, posters & thumbnails in chat", category: "studio" },
 ];
 
 const STUDIO_CATEGORY_LABELS: Record<StudioToolMeta["category"], string> = {
@@ -681,6 +684,53 @@ const NeuralThinkingVisualizer: React.FC<{
    ============================================================================ */
 
 
+
+interface LumoImagePayload {
+  image_id?: string; filename: string; aspect_ratio?: string;
+  size_kb?: number; download_url?: string; data_url: string; prompt?: string;
+}
+
+const ImageArtifactCard: React.FC<{ payloadJson: string; onToast: (msg: string) => void }> = ({ payloadJson, onToast }) => {
+  let meta: LumoImagePayload | null = null;
+  try { meta = JSON.parse(payloadJson) as LumoImagePayload; } catch { return null; }
+  if (!meta?.data_url) return null;
+
+  const downloadImage = async () => {
+    try {
+      const blob = await (await fetch(meta!.data_url)).blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = meta!.filename || "lumo-image.png";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      onToast(`Downloading ${meta!.filename || "image.png"}`);
+    } catch { if (meta?.download_url) window.open(meta.download_url, "_blank"); }
+  };
+
+  const openFull = async () => {
+    try {
+      const blob = await (await fetch(meta!.data_url)).blob();
+      window.open(URL.createObjectURL(blob), "_blank", "noopener,noreferrer");
+    } catch { window.open(meta!.data_url, "_blank", "noopener,noreferrer"); }
+  };
+
+  return (
+    <div className="lumo-anim-msg-ai" style={{ margin: "8px 0 12px", borderRadius: 16, overflow: "hidden", background: "var(--lumo-bg-surface)", border: "1px solid var(--lumo-border-subtle)", boxShadow: "var(--lumo-shadow-md)", maxWidth: 520 }}>
+      <img src={meta.data_url} alt={meta.prompt || "Generated image"} onClick={() => void openFull()} style={{ width: "100%", height: "auto", display: "block", cursor: "zoom-in", background: "#0b1120" }} />
+      <div style={{ padding: "10px 12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 12, color: "var(--lumo-text-muted)" }}>
+          <strong style={{ color: "var(--lumo-text-primary)" }}>🖼️ LUMO Image</strong>
+          {meta.aspect_ratio ? ` · ${meta.aspect_ratio}` : ""}{typeof meta.size_kb === "number" ? ` · ${meta.size_kb} KB` : ""}
+        </div>
+        <div style={{ display: "flex", gap: 6 }}>
+          <button type="button" onClick={() => void openFull()} className="lumo-pill-dark" style={{ fontSize: 12, padding: "5px 10px" }}>👁️ Open</button>
+          <button type="button" onClick={() => void downloadImage()} className="lumo-btn-orange" style={{ fontSize: 12, padding: "6px 12px", fontWeight: 700 }}>⬇️ Download</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 interface LumoFilePayload {
   file_id?: string;
   filename: string;
@@ -1138,6 +1188,9 @@ function renderFormattedMessage(
       const first = (rawLines[0] || "").trim();
       const hasLang = /^[a-zA-Z0-9_+-]+$/.test(first);
       const code = hasLang ? rawLines.slice(1).join("\n") : rawLines.join("\n");
+      if (hasLang && first.toLowerCase() === "lumo-image") {
+        return <ImageArtifactCard key={i} payloadJson={code} onToast={onToast} />;
+      }
       if (hasLang && first.toLowerCase() === "lumo-file") {
         return <FileDownloadCard key={i} payloadJson={code} onToast={onToast} />;
       }
@@ -1653,6 +1706,13 @@ export const LumoChatWorkspace: React.FC<{
       const t = pinnedFeature;
       setInput(""); setAttachments([]); setPlusOpen(false);
       await runToolInChat(t, rawText, curAtts);
+      return;
+    }
+    const hasImgAtt = curAtts.some((a) => a.type === "image" || a.dataUrl?.startsWith("data:image/"));
+    if (rawText && isNaturalImageGenerationPrompt(rawText, hasImgAtt)) {
+      if (!overridePrompt) { setInput(""); setAttachments([]); }
+      setPlusOpen(false);
+      await runToolInChat("image_gen", rawText, curAtts);
       return;
     }
     if (rawText && !curAtts.length) {
@@ -4021,6 +4081,7 @@ export const LumoChatWorkspace: React.FC<{
               >
                 🎨 Canvas
               </button>
+              <button type="button" onClick={() => activateInChatTool("image_gen")} className="lumo-pill-dark">🖼️ Generate Image</button>
               <button type="button" onClick={() => activateInChatTool("file_creator")} className="lumo-pill-dark">📄 Create File</button>
               <button type="button" onClick={() => activateInChatTool("deep_research")} className="lumo-pill-dark">🔬 Deep Research</button>
               <button type="button" onClick={() => activateInChatTool("vision_debug")} className="lumo-pill-dark">👁️ Vision Debug</button>

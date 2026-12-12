@@ -8,7 +8,7 @@ export type InChatToolId =
   | "deep_research" | "council" | "scheduler" | "browser_agent" | "mcp_hub"
   | "memory" | "workspaces" | "branching" | "context" | "workflows"
   | "canvas" | "repo_analyzer" | "voice_mode" | "vision_debug" | "data_analyst"
-  | "hybrid_router" | "hallucination" | "eval_arena" | "firewall" | "model_hub" | "file_creator";
+  | "hybrid_router" | "hallucination" | "eval_arena" | "firewall" | "model_hub" | "file_creator" | "image_gen";
 
 export interface InChatToolMeta {
   id: InChatToolId;
@@ -38,6 +38,7 @@ export const IN_CHAT_TOOL_PLACEHOLDERS: Record<InChatToolId, string> = {
   firewall: "🔐 PII Firewall: Enter text to scan & redact sensitive PII in chat...",
   model_hub: "🚀 Model Hub: Check LUMO model capacities or deployment sizing in chat...",
   file_creator: "📄 Create File: Ask for any PDF, Word, Excel, PPT, CSV, TXT, HTML, JSON, or ZIP...",
+  image_gen: "🖼️ Generate Image: Describe any photo, logo, poster, thumbnail, or attach a photo to edit...",
 };
 
 const TOOL_LABELS: Record<InChatToolId, { icon: string; label: string }> = {
@@ -62,6 +63,7 @@ const TOOL_LABELS: Record<InChatToolId, { icon: string; label: string }> = {
   firewall: { icon: "🔐", label: "PII Firewall" },
   model_hub: { icon: "🚀", label: "Model Hub" },
   file_creator: { icon: "📄", label: "File Creator" },
+  image_gen: { icon: "🖼️", label: "Image Studio" },
 };
 
 
@@ -90,6 +92,19 @@ export function isNaturalFileCreationPrompt(prompt: string): boolean {
   const hasIntent =
     /\b(create|generate|make|build|write|research|export|download|downloadable|prepare|compile|convert|save|format|report|give|send|want|need|mujhe|banao|bana|bna|bnado|do|dedo|de\s+do|dijiye|chahiye|file|sheet|slides|complete|full)\b/i.test(q);
   return hasIntent;
+}
+
+
+export function isNaturalImageGenerationPrompt(prompt: string, hasImageAttachment = false): boolean {
+  const q = (prompt || "").trim().toLowerCase();
+  if (!q || /^(what\s+is|how\s+does|why\s+does|explain|see\s+and\s+tell|read\s+this)\b/.test(q)) return false;
+  if (isNaturalFileCreationPrompt(q)) return false;
+  if (hasImageAttachment) {
+    return /\b(edit|change\s+background|remove\s+background|replace|restyle|transform|convert\s+to|make\s+it|add\s+a|background\s+(?:hatao|badlo|change)|cartoon|anime|ghibli|cinematic|upscale|enhance)\b/i.test(q);
+  }
+  const hasNoun = /\b(image|images|photo|photos|picture|pictures|pic|pics|logo|poster|thumbnail|wallpaper|illustration|artwork|drawing|sketch|portrait|avatar|banner|infographic|tasveer|tasvir|chitra)\b/i.test(q);
+  const hasVerb = /\b(generate|create|make|draw|design|render|paint|produce|show\s+me|give\s+me|banao|bana\s*do|bana\s*kar|bana\s*ke|bnado|bna|dikhao|chahiye|de\s*do|dedo)\b/i.test(q);
+  return hasNoun && hasVerb;
 }
 
 const URL_EXTRACT_RE =
@@ -189,6 +204,23 @@ export function useLumoInChatTools({
       };
 
       try {
+        if (toolId === "image_gen") {
+          const refImg = attachments.find((a) => a.type === "image" || a.dataUrl?.startsWith("data:image/"));
+          setToolStage(refImg ? "Editing image with LUMO Image Studio…" : "Generating HD image with LUMO Image Studio…");
+          const res = await fetch("/api/lumo/images", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ prompt: cleanPrompt || "A modern minimalist futuristic illustration", reference_image_data_url: refImg?.dataUrl || null }),
+            signal: ctrl.signal,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data?.data_url) throw new Error(data?.detail || `Image generation failed (HTTP ${res.status})`);
+          const imgFence = "```lumo-image\n" + JSON.stringify(data) + "\n```\n\n";
+          commitFinal(imgFence + (data.caption || `Generated **${data.filename || "image.png"}**.`));
+          onToast(`🖼️ Image ready (${data.aspect_ratio || "1:1"})`);
+          return;
+        }
+
         if (toolId === "file_creator") {
           const fmt = detectRequestedFileFormat(cleanPrompt) || "pdf";
           setToolStage(`Preparing ${fmt.toUpperCase()} generator…`);

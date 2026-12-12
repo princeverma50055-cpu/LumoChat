@@ -35,6 +35,8 @@ services:
         value: "auto"
       - key: NVIDIA_API_KEY
         sync: false
+      - key: NVIDIA_IMAGE_MODEL
+        value: "black-forest-labs/flux-3-image-klein"
       - key: NVIDIA_VISION_MODEL_ID
         value: "meta/llama-3.2-90b-vision-instruct"
       - key: LUMO_INFERENCE_BASE_URL

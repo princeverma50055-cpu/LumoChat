@@ -2,183 +2,95 @@ import { NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
 
 function resolveCoreBackendUrl(): string | null {
-  const raw = (
-    process.env.INTERNAL_API_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    ""
-  )
-    .trim()
-    .replace(/\/+$/, "");
-  return raw || null;
-}
-
-function buildForwardHeaders(req: NextRequest): Record<string, string> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-  };
-  const cookie = req.headers.get("cookie");
-  if (cookie) headers["cookie"] = cookie;
-  const auth = req.headers.get("authorization");
-  if (auth) headers["authorization"] = auth;
-  const csrf = req.headers.get("x-csrf-token");
-  if (csrf) headers["x-csrf-token"] = csrf;
-  return headers;
+  return (
+    (process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || "")
+      .trim()
+      .replace(/\/+$/, "") || null
+  );
 }
 
 export async function GET(req: NextRequest) {
-  const coreBackend = resolveCoreBackendUrl();
-  if (!coreBackend) {
-    return NextResponse.json(
-      { count: 0, items: [], detail: "INTERNAL_API_URL is not configured." },
-      { status: 503 }
-    );
-  }
-  const qs = req.nextUrl.searchParams.toString();
+  const core = resolveCoreBackendUrl();
+  if (!core) return NextResponse.json({ ready: false, detail: "INTERNAL_API_URL unset" }, { status: 503 });
+
+  const mode = (req.nextUrl.searchParams.get("mode") || "status").trim();
+  const userId = (req.nextUrl.searchParams.get("user_id") || "default").trim();
+  const q = (req.nextUrl.searchParams.get("q") || "").trim();
+
+  const target =
+    mode === "list"
+      ? `${core}/api/v1/unified-memory/list?user_id=${encodeURIComponent(userId)}${q ? `&q=${encodeURIComponent(q)}` : ""}`
+      : `${core}/api/v1/unified-memory/status?user_id=${encodeURIComponent(userId)}`;
+
   try {
-    const upstream = await fetch(
-      coreBackend + "/api/v1/memory/items" + (qs ? "?" + qs : ""),
-      { method: "GET", headers: buildForwardHeaders(req), signal: req.signal }
-    );
-    const data = await upstream.json().catch(() => ({}));
-    return NextResponse.json(data, { status: upstream.status });
+    const res = await fetch(target, { headers: { Accept: "application/json" }, signal: req.signal });
+    return NextResponse.json(await res.json().catch(() => ({})), { status: res.status });
   } catch (err) {
-    return NextResponse.json(
-      { detail: "Memory service unreachable: " + ((err as Error)?.message || "network error") },
-      { status: 503 }
-    );
+    return NextResponse.json({ ready: false, detail: (err as Error)?.message || "unreachable" }, { status: 503 });
   }
 }
 
 export async function POST(req: NextRequest) {
-  const coreBackend = resolveCoreBackendUrl();
-  if (!coreBackend) {
-    return NextResponse.json({ detail: "INTERNAL_API_URL is not configured." }, { status: 503 });
-  }
+  const core = resolveCoreBackendUrl();
+  if (!core) return NextResponse.json({ detail: "INTERNAL_API_URL unset" }, { status: 503 });
 
+  const action = (req.nextUrl.searchParams.get("action") || "save").trim();
+  const map: Record<string, string> = {
+    save: "/api/v1/unified-memory/save",
+    consent: "/api/v1/unified-memory/consent",
+    forget: "/api/v1/unified-memory/forget-command",
+  };
+  const endpoint = map[action] || map.save;
   const body = await req.json().catch(() => ({}));
-  const action = String(body?.action ?? "create");
 
   try {
-    if (action === "recall") {
-      const upstream = await fetch(coreBackend + "/api/v1/memory/recall", {
-        method: "POST",
-        headers: buildForwardHeaders(req),
-        body: JSON.stringify({
-          user_id: body?.user_id || "default",
-          query: body?.query || "",
-          top_k: Number(body?.top_k || 6),
-          category: body?.category || null,
-        }),
-        signal: req.signal,
-      });
-      const data = await upstream.json().catch(() => ({}));
-      return NextResponse.json(data, { status: upstream.status });
-    }
-
-    if (action === "extract") {
-      const upstream = await fetch(coreBackend + "/api/v1/memory/extract", {
-        method: "POST",
-        headers: buildForwardHeaders(req),
-        body: JSON.stringify({
-          user_id: body?.user_id || "default",
-          text: body?.text || "",
-          model_slug: body?.model_slug || "lumo-lite",
-        }),
-        signal: req.signal,
-      });
-      const data = await upstream.json().catch(() => ({}));
-      return NextResponse.json(data, { status: upstream.status });
-    }
-
-    const upstream = await fetch(coreBackend + "/api/v1/memory/items", {
+    const res = await fetch(`${core}${endpoint}`, {
       method: "POST",
-      headers: buildForwardHeaders(req),
-      body: JSON.stringify({
-        user_id: body?.user_id || "default",
-        content: body?.content,
-        category: body?.category || "fact",
-        importance: Number(body?.importance ?? 0.75),
-        pinned: Boolean(body?.pinned),
-      }),
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
       signal: req.signal,
     });
-    const data = await upstream.json().catch(() => ({}));
-    return NextResponse.json(data, { status: upstream.status });
+    return NextResponse.json(await res.json().catch(() => ({})), { status: res.status });
   } catch (err) {
-    return NextResponse.json(
-      { detail: "Memory request failed: " + ((err as Error)?.message || "network error") },
-      { status: 503 }
-    );
+    return NextResponse.json({ detail: (err as Error)?.message || "memory write failed" }, { status: 503 });
   }
 }
 
 export async function PATCH(req: NextRequest) {
-  const coreBackend = resolveCoreBackendUrl();
-  if (!coreBackend) {
-    return NextResponse.json({ detail: "INTERNAL_API_URL is not configured." }, { status: 503 });
-  }
-  const body = await req.json().catch(() => ({}));
-  const memoryId = String(body?.memory_id ?? "").trim();
-  if (!memoryId) {
-    return NextResponse.json({ detail: "memory_id is required." }, { status: 422 });
-  }
+  const core = resolveCoreBackendUrl();
+  if (!core) return NextResponse.json({ detail: "INTERNAL_API_URL unset" }, { status: 503 });
 
+  const body = await req.json().catch(() => ({}));
   try {
-    const upstream = await fetch(
-      coreBackend + "/api/v1/memory/items/" + encodeURIComponent(memoryId),
-      {
-        method: "PATCH",
-        headers: buildForwardHeaders(req),
-        body: JSON.stringify({
-          user_id: body?.user_id || "default",
-          content: body?.content,
-          category: body?.category,
-          importance: body?.importance,
-          pinned: body?.pinned,
-        }),
-        signal: req.signal,
-      }
-    );
-    const data = await upstream.json().catch(() => ({}));
-    return NextResponse.json(data, { status: upstream.status });
+    const res = await fetch(`${core}/api/v1/unified-memory/pin`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+      signal: req.signal,
+    });
+    return NextResponse.json(await res.json().catch(() => ({})), { status: res.status });
   } catch (err) {
-    return NextResponse.json(
-      { detail: "Memory update failed: " + ((err as Error)?.message || "network error") },
-      { status: 503 }
-    );
+    return NextResponse.json({ detail: (err as Error)?.message || "memory pin failed" }, { status: 503 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
-  const coreBackend = resolveCoreBackendUrl();
-  if (!coreBackend) {
-    return NextResponse.json({ detail: "INTERNAL_API_URL is not configured." }, { status: 503 });
-  }
-  const memoryId = req.nextUrl.searchParams.get("memory_id") || "";
-  const userId = req.nextUrl.searchParams.get("user_id") || "default";
-  if (!memoryId) {
-    return NextResponse.json({ detail: "memory_id query param is required." }, { status: 422 });
-  }
+  const core = resolveCoreBackendUrl();
+  if (!core) return NextResponse.json({ detail: "INTERNAL_API_URL unset" }, { status: 503 });
+
+  const id = (req.nextUrl.searchParams.get("id") || "").trim();
+  const userId = (req.nextUrl.searchParams.get("user_id") || "default").trim();
+  if (!id) return NextResponse.json({ detail: "Missing id parameter" }, { status: 400 });
 
   try {
-    const upstream = await fetch(
-      coreBackend +
-        "/api/v1/memory/items/" +
-        encodeURIComponent(memoryId) +
-        "?user_id=" +
-        encodeURIComponent(userId),
-      { method: "DELETE", headers: buildForwardHeaders(req), signal: req.signal }
+    const res = await fetch(
+      `${core}/api/v1/unified-memory/${encodeURIComponent(id)}?user_id=${encodeURIComponent(userId)}`,
+      { method: "DELETE", headers: { Accept: "application/json" }, signal: req.signal }
     );
-    const data = await upstream.json().catch(() => ({}));
-    return NextResponse.json(data, { status: upstream.status });
+    return NextResponse.json(await res.json().catch(() => ({})), { status: res.status });
   } catch (err) {
-    return NextResponse.json(
-      { detail: "Memory delete failed: " + ((err as Error)?.message || "network error") },
-      { status: 503 }
-    );
+    return NextResponse.json({ detail: (err as Error)?.message || "memory delete failed" }, { status: 503 });
   }
 }

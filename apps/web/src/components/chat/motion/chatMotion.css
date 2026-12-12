@@ -396,3 +396,75 @@
   animation: lumoReducedFade 80ms linear both !important;
   animation-delay: 0ms !important;
 }
+
+/* ============================================================================
+   LUMO Milestone 3 — Quiet In-Bubble Memory Pill & Inspect Drawer
+   ============================================================================ */
+
+.lumo-memory-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.62);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  cursor: pointer;
+  animation: lumoChipSlideIn 140ms ease both;
+}
+
+.lumo-memory-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #e2e8f0;
+  background: rgba(30, 41, 59, 0.55);
+}
+
+.lumo-memory-badge[data-kind="saved"] {
+  color: #a7f3d0;
+  background: rgba(6, 78, 59, 0.36);
+  border-color: rgba(52, 211, 153, 0.32);
+}
+
+.lumo-memory-badge[data-kind="forgot"] {
+  color: #fde68a;
+  background: rgba(120, 53, 15, 0.36);
+  border-color: rgba(251, 191, 36, 0.34);
+}
+
+.lumo-memory-badge[data-kind="blocked"] {
+  color: #bfdbfe;
+  background: rgba(30, 58, 138, 0.36);
+  border-color: rgba(96, 165, 250, 0.34);
+}
+
+.lumo-memory-drawer {
+  margin-top: 6px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  max-width: 560px;
+  animation: lumoChipSlideIn 140ms ease both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lumo-memory-pill,
+  .lumo-memory-drawer {
+    animation: lumoReducedFade 80ms linear both !important;
+  }
+}
+
+[data-reduced-motion="true"] .lumo-memory-pill,
+[data-reduced-motion="true"] .lumo-memory-drawer {
+  animation: lumoReducedFade 80ms linear both !important;
+}

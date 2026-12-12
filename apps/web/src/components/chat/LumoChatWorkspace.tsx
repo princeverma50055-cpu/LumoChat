@@ -9,6 +9,7 @@ import {
   ToolTraceList,
   CitationChips,
   ClaimVerificationBar,
+  MemoryUsedPill,
 } from "./motion";
 import { useRouter } from "next/navigation";
 import { LUMO_OFFICIAL_MODELS } from "@lumo/types";
@@ -1342,6 +1343,9 @@ export const LumoChatWorkspace: React.FC<{
     liveSources,
     claimVerification,
     visionError,
+    recalledMemories,
+    setRecalledMemories,
+    memoryNotice,
     processingStage,
     error,
     lastFailedRequest,
@@ -4073,10 +4077,18 @@ export const LumoChatWorkspace: React.FC<{
           )}
 
           {/* + Attachment & Quick-Tool Popover */}
-          {!isStreaming && (liveSources.length > 0 || claimVerification) && (
+          {!isStreaming && (liveSources.length > 0 || claimVerification || recalledMemories.length > 0 || memoryNotice) && (
   <div style={{ maxWidth: 780, margin: "0 auto 8px", padding: "0 12px" }}>
     <CitationChips sources={liveSources} />
     <ClaimVerificationBar result={claimVerification} />
+    <MemoryUsedPill
+      memories={recalledMemories}
+      notice={memoryNotice}
+      onDeleteMemory={(id) => setRecalledMemories((prev) => prev.filter((x) => x.memory_id !== id))}
+      onTogglePin={(id, pinned) =>
+        setRecalledMemories((prev) => prev.map((x) => (x.memory_id === id ? { ...x, pinned } : x)))
+      }
+    />
   </div>
 )}
 {socketDropState !== "idle" && !isStreaming && (

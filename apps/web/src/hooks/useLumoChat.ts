@@ -13,6 +13,8 @@ import {
   type ToolTraceItem,
   type CitationSource,
   type ClaimVerificationResult,
+  type RecalledMemoryItem,
+  type MemoryTurnNotice,
 } from "@/components/chat/motion";
 import { consumeSseStream } from "../lib/sse";
 
@@ -193,6 +195,8 @@ export function useLumoChat({
   const [liveSources, setLiveSources] = useState<CitationSource[]>([]);
   const [claimVerification, setClaimVerification] = useState<ClaimVerificationResult | null>(null);
   const [visionError, setVisionError] = useState<string | null>(null);
+  const [recalledMemories, setRecalledMemories] = useState<RecalledMemoryItem[]>([]);
+  const [memoryNotice, setMemoryNotice] = useState<MemoryTurnNotice | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [processingStage, setProcessingStage] = useState<string>("LUMO thinking…");
   const [error, setError] = useState<string | null>(null);
@@ -428,6 +432,8 @@ export function useLumoChat({
       setLiveSources([]);
       setClaimVerification(null);
       setVisionError(null);
+      setRecalledMemories([]);
+      setMemoryNotice(null);
       const t0 = Date.now();
 
       let accumulated = "";
@@ -539,6 +545,20 @@ export function useLumoChat({
                 }
                 if (event === "claim_verification" && parsed && typeof parsed === "object") {
                   setClaimVerification(parsed as unknown as ClaimVerificationResult);
+                }
+                if (event === "pipeline_memory" && parsed && typeof parsed === "object") {
+                  const rec = parsed as Record<string, unknown>;
+                  if (Array.isArray(rec.memories)) {
+                    setRecalledMemories(
+                      rec.memories.filter((m): m is RecalledMemoryItem => Boolean(m && typeof m === 'object' && 'memory_id' in m))
+                    );
+                  }
+                  setMemoryNotice({
+                    memory_enabled: typeof rec.memory_enabled === "boolean" ? rec.memory_enabled : true,
+                    saved_count: Array.isArray(rec.saved_memories) ? rec.saved_memories.length : 0,
+                    forgotten_count: Array.isArray(rec.forgotten_memories) ? rec.forgotten_memories.length : 0,
+                    rejected_pii: Boolean(rec.rejected_pii),
+                  });
                 }
                 if (event === "vision_error" && parsed && typeof parsed === "object") {
                   setVisionError(String((parsed as Record<string, unknown>).detail || "Image could not be analyzed by vision model."));
@@ -1294,6 +1314,9 @@ export function useLumoChat({
     liveSources,
     claimVerification,
     visionError,
+    recalledMemories,
+    setRecalledMemories,
+    memoryNotice,
     isStreaming,
     processingStage,
     isLoadingWorkspace,

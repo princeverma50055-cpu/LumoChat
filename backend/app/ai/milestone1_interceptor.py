@@ -15,6 +15,7 @@ from app.ai.stream_persistence import (
     stream_checkpoint_store,
 )
 from app.security.privacy_vault import EphemeralVaultSession, StreamingVaultRestorer
+from app.memory.unified_pgvector_memory import unified_memory_store
 from app.ai.milestone2_agent import (
     browse_page,
     check_claims_against_sources,
@@ -98,6 +99,8 @@ class Milestone1StreamInterceptor:
         model_hint: str = "",
         payload_ref: Any = None,
         prompt_urls: Optional[List[str]] = None,
+        user_id: str = "default",
+        clean_prompt: str = "",
     ) -> None:
         self.conversation_id = conversation_id
         self.message_id = message_id
@@ -119,6 +122,9 @@ class Milestone1StreamInterceptor:
         self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._payload_ref = payload_ref
         self._prompt_urls: List[str] = list(prompt_urls or [])
+        self.user_id = user_id
+        self._clean_prompt = clean_prompt
+        self._m3_memory_report: Optional[Dict[str, Any]] = None
 
     @classmethod
     def from_payload(cls, payload: Any) -> "Milestone1StreamInterceptor":
@@ -183,6 +189,8 @@ class Milestone1StreamInterceptor:
             model_hint=model_hint,
             payload_ref=payload,
             prompt_urls=prompt_urls,
+            user_id=str(getattr(payload, "user_id", None) or getattr(payload, "tenant_id", None) or "default").strip() or "default",
+            clean_prompt=raw_prompt,
         )
 
     def _schedule_checkpoint(self, status_label: str) -> None:
@@ -252,6 +260,41 @@ class Milestone1StreamInterceptor:
                     **fw_summary,
                 },
             )
+
+        # Milestone 3: Unified Postgres/pgvector memory recall + 'yeh bhool jao' + consent gate
+        try:
+            mem_report = await unified_memory_store.handle_turn_memory(
+                prompt=self._clean_prompt,
+                user_id=self.user_id,
+                conversation_id=self.conversation_id,
+            )
+            self._m3_memory_report = mem_report
+            yield format_sse_event("pipeline_memory", mem_report)
+
+            recalled_list = mem_report.get("memories") or []
+            if recalled_list and self._payload_ref is not None:
+                mem_lines = [
+                    f"- [{m.get('category', 'note')}] {m.get('content', '')}"
+                    for m in recalled_list[:5]
+                    if m.get("content")
+                ]
+                if mem_lines:
+                    for attr in ("prompt", "message", "query"):
+                        cur = getattr(self._payload_ref, attr, None)
+                        if isinstance(cur, str) and cur:
+                            injected = (
+                                "[USER PERSONAL MEMORY — respect preferences & notes silently unless asked]:\n"
+                                + "\n".join(mem_lines)
+                                + "\n\n"
+                                + cur
+                            )
+                            try:
+                                setattr(self._payload_ref, attr, injected)
+                            except Exception:
+                                pass
+                            break
+        except Exception as mem_exc:
+            logger.warning("Unified memory turn hook skipped: %s", mem_exc)
 
         # Milestone 2: Auto-browse direct public URLs in prompt with live tool_trace + sources
         if self._prompt_urls:
@@ -358,6 +401,12 @@ class Milestone1StreamInterceptor:
                     merged = {**parsed, **fw_summary, "message_id": self.message_id}
                     self._firewall_emitted = True
                     yield format_sse_event(event_name, merged)
+                    continue
+
+                # 1b. Merge legacy pipeline_memory with unified pgvector memory payload
+                if event_name == "pipeline_memory" and self._m3_memory_report is not None:
+                    merged_mem = {**parsed, **self._m3_memory_report}
+                    yield format_sse_event("pipeline_memory", merged_mem)
                     continue
 
                 # 2. Routing telemetry (extract concise switch reason only)

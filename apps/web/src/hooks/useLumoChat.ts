@@ -15,6 +15,7 @@ import {
   type ClaimVerificationResult,
   type RecalledMemoryItem,
   type MemoryTurnNotice,
+  type ConnectorActionProposal,
 } from "@/components/chat/motion";
 import { consumeSseStream } from "../lib/sse";
 
@@ -197,6 +198,22 @@ export function useLumoChat({
   const [visionError, setVisionError] = useState<string | null>(null);
   const [recalledMemories, setRecalledMemories] = useState<RecalledMemoryItem[]>([]);
   const [memoryNotice, setMemoryNotice] = useState<MemoryTurnNotice | null>(null);
+  const [connectorProposals, setConnectorProposals] = useState<ConnectorActionProposal[]>([]);
+
+  useEffect(() => {
+    if (!activeConversationId) return;
+    let alive = true;
+    fetch(`/api/lumo/connectors?mode=actions&conversation_id=${encodeURIComponent(activeConversationId)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (alive && Array.isArray(d?.actions)) {
+          setConnectorProposals(d.actions as ConnectorActionProposal[]);
+        }
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [activeConversationId]);
+
   const [isStreaming, setIsStreaming] = useState(false);
   const [processingStage, setProcessingStage] = useState<string>("LUMO thinking…");
   const [error, setError] = useState<string | null>(null);
@@ -559,6 +576,12 @@ export function useLumoChat({
                     forgotten_count: Array.isArray(rec.forgotten_memories) ? rec.forgotten_memories.length : 0,
                     rejected_pii: Boolean(rec.rejected_pii),
                   });
+                }
+                if (event === "connector_action" && parsed && typeof parsed === "object") {
+                  const prop = parsed as unknown as ConnectorActionProposal;
+                  if (prop.proposal_id) {
+                    setConnectorProposals((prev) => [prop, ...prev.filter((x) => x.proposal_id !== prop.proposal_id)]);
+                  }
                 }
                 if (event === "vision_error" && parsed && typeof parsed === "object") {
                   setVisionError(String((parsed as Record<string, unknown>).detail || "Image could not be analyzed by vision model."));
@@ -1317,6 +1340,8 @@ export function useLumoChat({
     recalledMemories,
     setRecalledMemories,
     memoryNotice,
+    connectorProposals,
+    setConnectorProposals,
     isStreaming,
     processingStage,
     isLoadingWorkspace,

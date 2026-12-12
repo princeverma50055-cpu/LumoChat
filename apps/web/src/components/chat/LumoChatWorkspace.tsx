@@ -10,6 +10,8 @@ import {
   CitationChips,
   ClaimVerificationBar,
   MemoryUsedPill,
+  ConnectorConnectRow,
+  ConnectorConfirmCards,
 } from "./motion";
 import { useRouter } from "next/navigation";
 import { LUMO_OFFICIAL_MODELS } from "@lumo/types";
@@ -1346,6 +1348,8 @@ export const LumoChatWorkspace: React.FC<{
     recalledMemories,
     setRecalledMemories,
     memoryNotice,
+    connectorProposals,
+    setConnectorProposals,
     processingStage,
     error,
     lastFailedRequest,
@@ -4077,10 +4081,16 @@ export const LumoChatWorkspace: React.FC<{
           )}
 
           {/* + Attachment & Quick-Tool Popover */}
-          {!isStreaming && (liveSources.length > 0 || claimVerification || recalledMemories.length > 0 || memoryNotice) && (
+          {!isStreaming && (liveSources.length > 0 || claimVerification || recalledMemories.length > 0 || memoryNotice || connectorProposals.length > 0) && (
   <div style={{ maxWidth: 780, margin: "0 auto 8px", padding: "0 12px" }}>
     <CitationChips sources={liveSources} />
     <ClaimVerificationBar result={claimVerification} />
+    <ConnectorConfirmCards
+      proposals={connectorProposals}
+      onUpdated={(upd) =>
+        setConnectorProposals((prev) => prev.map((x) => (x.proposal_id === upd.proposal_id ? upd : x)))
+      }
+    />
     <MemoryUsedPill
       memories={recalledMemories}
       notice={memoryNotice}
@@ -4102,6 +4112,7 @@ export const LumoChatWorkspace: React.FC<{
     />
   </div>
 )}
+<ConnectorConnectRow visible={plusOpen} />
 {plusOpen && (
             <div
               className="lumo-modal-card"

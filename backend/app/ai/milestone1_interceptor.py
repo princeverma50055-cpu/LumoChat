@@ -16,6 +16,7 @@ from app.ai.stream_persistence import (
 )
 from app.security.privacy_vault import EphemeralVaultSession, StreamingVaultRestorer
 from app.memory.unified_pgvector_memory import unified_memory_store
+from app.connectors.store import connector_store
 from app.ai.milestone2_agent import (
     browse_page,
     check_claims_against_sources,
@@ -79,6 +80,45 @@ def _extract_routing_reason(parsed: Dict[str, Any]) -> Optional[str]:
         return f"{display}, because {explicit.strip().rstrip('.')}."
     intent = str(parsed.get("intent") or parsed.get("reason") or "this task needs deeper capacity").strip()
     return f"{display}, because {intent.rstrip('.')}."
+
+
+
+def _detect_confirmable_connector_intent(prompt: str) -> Optional[Dict[str, Any]]:
+    q = (prompt or "").strip()
+    low = q.lower()
+    if any(k in low for k in ("open a pr", "create a pr", "open pull request", "github pr")):
+        return {
+            "connector_id": "github",
+            "action_name": "open_pr",
+            "title": "Open GitHub Pull Request",
+            "summary": "Review repo, branch diff, and title before creating this PR.",
+            "payload": {"repo": "", "base": "main", "head": "", "title": q[:100]},
+        }
+    if any(k in low for k in ("email my ca", "send email", "send an email", "gmail bhej")):
+        return {
+            "connector_id": "gmail",
+            "action_name": "send_email",
+            "title": "Send Gmail Message",
+            "summary": "Review recipient and draft body in chat before sending.",
+            "payload": {"to": "", "subject": "Draft from LUMOChat", "body_preview": q[:240]},
+        }
+    if any(k in low for k in ("put this on calendar", "calendar event", "schedule meeting", "calendar par daal")):
+        return {
+            "connector_id": "google_calendar",
+            "action_name": "create_event",
+            "title": "Create Google Calendar Event (IST)",
+            "summary": "Confirm exact date & time in IST (Asia/Kolkata) before adding to Calendar.",
+            "payload": {"timezone": "Asia/Kolkata (IST)", "request": q[:220]},
+        }
+    if "webhook" in low and ("https://" in low or "post" in low):
+        return {
+            "connector_id": "webhooks",
+            "action_name": "post_webhook",
+            "title": "Send Outbound HTTPS Webhook",
+            "summary": "SSRF-guarded outbound HTTPS POST. Confirm destination URL before sending.",
+            "payload": {"request": q[:220]},
+        }
+    return None
 
 
 class Milestone1StreamInterceptor:
@@ -295,6 +335,23 @@ class Milestone1StreamInterceptor:
                             break
         except Exception as mem_exc:
             logger.warning("Unified memory turn hook skipped: %s", mem_exc)
+
+        # Milestone 4: Detect write/outbound connector intents -> persist Confirm/Cancel card (NO auto side effects)
+        try:
+            conn_intent = _detect_confirmable_connector_intent(self._clean_prompt)
+            if conn_intent:
+                proposal = await connector_store.create_proposal(
+                    user_id=self.user_id,
+                    conversation_id=self.conversation_id,
+                    connector_id=conn_intent["connector_id"],
+                    action_name=conn_intent["action_name"],
+                    title=conn_intent["title"],
+                    summary=conn_intent["summary"],
+                    payload=conn_intent["payload"],
+                )
+                yield format_sse_event("connector_action", proposal)
+        except Exception as conn_exc:
+            logger.debug("Connector intent proposal skipped: %s", conn_exc)
 
         # Milestone 2: Auto-browse direct public URLs in prompt with live tool_trace + sources
         if self._prompt_urls:

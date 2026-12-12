@@ -468,3 +468,108 @@
 [data-reduced-motion="true"] .lumo-memory-drawer {
   animation: lumoReducedFade 80ms linear both !important;
 }
+
+/* ============================================================================
+   LUMO Milestone 4 — Composer Connect Row & In-Chat Confirm / Cancel Cards
+   ============================================================================ */
+
+.lumo-connector-strip {
+  max-width: 780px;
+  margin: 0 auto 8px;
+  padding: 9px 11px;
+  border-radius: 13px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(96, 165, 250, 0.28);
+}
+
+.lumo-connector-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: #e2e8f0;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  cursor: pointer;
+}
+
+.lumo-conn-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.lumo-connector-chip[data-conn-status="CONNECTED"] .lumo-conn-dot {
+  background: #34d399;
+}
+
+.lumo-connector-chip[data-conn-status="NOT_CONFIGURED"] .lumo-conn-dot {
+  background: #fbbf24;
+}
+
+.lumo-connector-card-inline {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(2, 6, 23, 0.6);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.lumo-confirm-card {
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(96, 165, 250, 0.36);
+  max-width: 560px;
+  animation: lumoChipSlideIn 150ms ease both;
+}
+
+.lumo-confirm-status {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.2);
+  color: #bfdbfe;
+}
+
+.lumo-confirm-status[data-act-status="executed"] {
+  background: rgba(16, 185, 129, 0.2);
+  color: #a7f3d0;
+}
+
+.lumo-confirm-status[data-act-status="cancelled"] {
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+}
+
+.lumo-confirm-status[data-act-status="failed"] {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fecaca;
+}
+
+.lumo-btn-confirm {
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(96, 165, 250, 0.55);
+  background: rgba(37, 99, 235, 0.36);
+  color: #eff6ff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lumo-btn-cancel {
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.65);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}

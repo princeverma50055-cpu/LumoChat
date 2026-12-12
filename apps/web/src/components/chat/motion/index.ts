@@ -35,3 +35,4 @@ export { CitationChips, type CitationSource, type CitationChipsProps } from "./C
 export { ClaimVerificationBar, type ClaimItem, type ClaimVerificationResult } from "./ClaimVerificationBar";
 export { compressImageForVision, type CompressedImageResult } from "./imageCompressor";
 export { MemoryUsedPill, type RecalledMemoryItem, type MemoryTurnNotice, type MemoryUsedPillProps } from "./MemoryUsedPill";
+export { ConnectorConnectRow, ConnectorConfirmCards, type ConnectorStatusItem, type ConnectorActionProposal } from "./ConnectorCards";

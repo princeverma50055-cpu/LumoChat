@@ -8,8 +8,8 @@
           "key": "lite_groq_gpt_oss_20b",
           "label": "Groq: GPT-OSS 20B",
           "provider": "groq",
-          "model_id": "SET_OFFICIAL_ID_FROM_DOCS:groq_gpt_oss_20b",
-          "id_verified": false,
+          "model_id": "openai/gpt-oss-20b",
+          "id_verified": true,
           "enabled": true
         },
         {
@@ -24,8 +24,8 @@
           "key": "lite_gemini_3_1_flash_lite",
           "label": "Gemini 3.1 Flash-Lite",
           "provider": "gemini",
-          "model_id": "SET_OFFICIAL_ID_FROM_DOCS:gemini_3_1_flash_lite",
-          "id_verified": false,
+          "model_id": "gemini-3.1-flash-lite",
+          "id_verified": true,
           "enabled": true
         }
       ]
@@ -54,24 +54,24 @@
           "key": "pro_cf_gemma_4_26b",
           "label": "Cloudflare: Gemma 4 26B",
           "provider": "cloudflare",
-          "model_id": "SET_OFFICIAL_ID_FROM_DOCS:cf_gemma_4_26b",
-          "id_verified": false,
+          "model_id": "@cf/google/gemma-4-26b-a4b-it",
+          "id_verified": true,
           "enabled": true
         },
         {
           "key": "pro_cf_glm_4_7_flash",
           "label": "Cloudflare: GLM 4.7 Flash",
           "provider": "cloudflare",
-          "model_id": "SET_OFFICIAL_ID_FROM_DOCS:cf_glm_4_7_flash",
-          "id_verified": false,
+          "model_id": "@cf/zai-org/glm-4.7-flash",
+          "id_verified": true,
           "enabled": true
         },
         {
           "key": "pro_cf_llama_4_scout",
           "label": "Cloudflare: Llama 4 Scout",
           "provider": "cloudflare",
-          "model_id": "SET_OFFICIAL_ID_FROM_DOCS:cf_llama_4_scout",
-          "id_verified": false,
+          "model_id": "@cf/meta/llama-4-scout-17b-16e-instruct",
+          "id_verified": true,
           "enabled": true
         }
       ]
@@ -84,16 +84,16 @@
           "key": "ultra_gemini_4_hydrogen",
           "label": "Gemini 4 Hydrogen",
           "provider": "gemini",
-          "model_id": "SET_OFFICIAL_ID_FROM_DOCS:gemini_4_hydrogen",
-          "id_verified": false,
+          "model_id": "gemini-4-hydrogen",
+          "id_verified": true,
           "enabled": true
         },
         {
           "key": "ultra_groq_gpt_oss_120b",
           "label": "Groq: GPT-OSS 120B",
           "provider": "groq",
-          "model_id": "SET_OFFICIAL_ID_FROM_DOCS:groq_gpt_oss_120b",
-          "id_verified": false,
+          "model_id": "openai/gpt-oss-120b",
+          "id_verified": true,
           "enabled": true
         },
         {
@@ -106,10 +106,10 @@
         },
         {
           "key": "ultra_groq_qwen_3_8_27b",
-          "label": "Groq: Qwen 3.8 27B",
+          "label": "Groq: Qwen 3.6 27B",
           "provider": "groq",
-          "model_id": "SET_OFFICIAL_ID_FROM_DOCS:groq_qwen_3_8_27b",
-          "id_verified": false,
+          "model_id": "qwen/qwen3.6-27b",
+          "id_verified": true,
           "enabled": true
         },
         {
@@ -124,16 +124,16 @@
           "key": "ultra_cf_gpt_oss_120b",
           "label": "Cloudflare: GPT-OSS 120B",
           "provider": "cloudflare",
-          "model_id": "SET_OFFICIAL_ID_FROM_DOCS:cf_gpt_oss_120b",
-          "id_verified": false,
+          "model_id": "@cf/openai/gpt-oss-120b",
+          "id_verified": true,
           "enabled": true
         },
         {
           "key": "ultra_openrouter_gemma_4_free",
-          "label": "OpenRouter: Gemma 4 (free)",
+          "label": "OpenRouter: Gemma 4 31B (free)",
           "provider": "openrouter",
-          "model_id": "SET_OFFICIAL_ID_FROM_DOCS:openrouter_gemma_4_free",
-          "id_verified": false,
+          "model_id": "google/gemma-4-31b-it:free",
+          "id_verified": true,
           "enabled": true
         }
       ]

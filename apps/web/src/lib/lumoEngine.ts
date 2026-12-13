@@ -104,19 +104,6 @@ export function inspectImageBinary(att: IncomingAttachment): string {
 
 const BUILTIN_KNOWLEDGE: Array<{ pattern: RegExp; title: string; summary: string; details: string[]; examples: string }> = [
   {
-    pattern: /\b(?:comma+|punctuation comma)\b/i,
-    title: "Comma (,) — Punctuation & Grammar Guide",
-    summary: "A **comma (`,`)** is a fundamental punctuation mark used in English and many other languages to indicate a short pause between clauses, separate items in a list, or clarify sentence structure.",
-    details: [
-      "**Separating List Items:** Used between three or more items in a series (e.g., *apples, mangoes, and bananas*).",
-      "**Joining Independent Clauses:** Placed before a coordinating conjunction (*and, but, or, so, yet*) when linking two complete sentences.",
-      "**Introductory Phrases:** Follows introductory words or clauses (e.g., *However, the server responded on time.*).",
-      "**Non-Essential Clauses:** Sets off extra information that can be removed without changing the core meaning of the sentence.",
-      "**Data & Computing (CSV):** In programming and spreadsheets, commas act as field delimiters in **CSV (Comma-Separated Values)** files and function arguments.",
-    ],
-    examples: "1. *Correct:* `After we deployed the update, the build succeeded.`\n2. *List:* `LUMO supports Lite, Pro, Pro Ultra, and Argon Ultra.`\n3. *Meaning change:* `Let's eat, Grandpa!` vs. `Let's eat Grandpa!`",
-  },
-  {
     pattern: /\b(?:gamma|gama)\b/i,
     title: "Gamma (Γ, γ) — Physics, Mathematics & Science",
     summary: "**Gamma (Γ, γ)** is the third letter of the Greek alphabet and represents several critical concepts across physics, mathematics, finance, and digital imaging:",

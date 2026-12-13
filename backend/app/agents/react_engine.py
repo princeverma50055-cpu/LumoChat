@@ -67,7 +67,7 @@ OFFICIAL_AGENT_PROFILES: Dict[str, Dict[str, Any]] = {
     },
     "planner-agent": {
         "name": "Planner Agent",
-        "model_slug": "lumo-argon-ultra",
+        "model_slug": "lumo-pro-ultra",
         "tools": ["calculator", "memory_recall", "library_rag"],
         "system_instructions": "Decompose complex projects into verifiable milestones and architecture plans.",
     },

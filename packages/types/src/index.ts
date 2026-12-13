@@ -183,7 +183,7 @@ export interface PlatformHealthSummary {
   subsystems: Record<LumoModuleId | "billing" | "database", SubsystemHealthReport>;
 }
 
-export type LumoOfficialModelId = "lumo-lite" | "lumo-pro" | "lumo-pro-ultra" | "lumo-argon-ultra";
+export type LumoOfficialModelId = "lumo-lite" | "lumo-pro" | "lumo-pro-ultra";
 export type LumoThinkingMode = "fast" | "standard" | "high";
 
 export interface LumoOfficialModelProfile {
@@ -208,5 +208,4 @@ export const LUMO_OFFICIAL_MODELS: readonly LumoOfficialModelProfile[] = [
   { id: "lumo-lite", displayName: "⚡ LUMO Lite", maxOutputTokens: 512, targetLines: 60, contextWindow: 131072, allowedThinkingModes: ["fast", "standard"], defaultThinkingMode: "fast", checkpointMapping: "nvidia/nemotron-3-ultra-550b-a55b", upstreamModelId: "nvidia/nemotron-3-ultra-550b-a55b", enforceTierOutputCap: true, modelVersion: "3.0-lite", inferenceBackend: "nvidia_nim", hardwareRequirements: "NVIDIA NIM Shared Backend", unlimitedProductMode: false, supportsChunkContinuation: false },
   { id: "lumo-pro", displayName: "✦ LUMO Pro", maxOutputTokens: 4096, targetLines: 1500, contextWindow: 131072, allowedThinkingModes: ["fast", "standard", "high"], defaultThinkingMode: "standard", checkpointMapping: "nvidia/nemotron-3-ultra-550b-a55b", upstreamModelId: "nvidia/nemotron-3-ultra-550b-a55b", enforceTierOutputCap: true, modelVersion: "3.0-pro", inferenceBackend: "nvidia_nim", hardwareRequirements: "NVIDIA NIM Shared Backend", unlimitedProductMode: false, supportsChunkContinuation: false },
   { id: "lumo-pro-ultra", displayName: "🚀 LUMO Pro Ultra", maxOutputTokens: 16384, targetLines: 5000, contextWindow: 131072, allowedThinkingModes: ["standard", "high"], defaultThinkingMode: "high", checkpointMapping: "nvidia/nemotron-3-ultra-550b-a55b", upstreamModelId: "nvidia/nemotron-3-ultra-550b-a55b", enforceTierOutputCap: true, modelVersion: "3.0-pro-ultra", inferenceBackend: "nvidia_nim", hardwareRequirements: "NVIDIA NIM Shared Backend", unlimitedProductMode: false, supportsChunkContinuation: true },
-  { id: "lumo-argon-ultra", displayName: "🔥 LUMO Argon Ultra", maxOutputTokens: 32768, targetLines: 14500, contextWindow: 131072, allowedThinkingModes: ["high"], defaultThinkingMode: "high", checkpointMapping: "nvidia/nemotron-3-ultra-550b-a55b (Max Capacity + Continuation)", upstreamModelId: "nvidia/nemotron-3-ultra-550b-a55b", enforceTierOutputCap: false, modelVersion: "3.0-argon-ultra", inferenceBackend: "nvidia_nim", hardwareRequirements: "NVIDIA NIM Shared Backend + Controlled Continuation", unlimitedProductMode: true, supportsChunkContinuation: true },
 ] as const;

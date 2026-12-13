@@ -24,7 +24,7 @@ def _u_dict(uid: str, email: str, name: str, org: str = "ProjectX Hub") -> Dict[
         "id": uid, "email": email, "role": "USER", "status": "ACTIVE",
         "email_verified": True, "email_verified_at": now, "last_login_at": now, "created_at": now,
         "profile": {"display_name": name or email.split("@")[0], "bio": "LUMO AI Member", "organization": org, "timezone": "Asia/Kolkata", "avatar_url": None},
-        "preferences": {"theme": "dark", "preferred_language": "en", "default_model_id": "lumo-argon-ultra", "memory_enabled": True, "search_citations_enabled": True, "reduced_motion": False},
+        "preferences": {"theme": "dark", "preferred_language": "en", "default_model_id": "lumo-pro-ultra", "memory_enabled": True, "search_citations_enabled": True, "reduced_motion": False},
     }
 
 class RegIn(BaseModel):

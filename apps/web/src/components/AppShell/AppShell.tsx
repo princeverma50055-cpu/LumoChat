@@ -607,8 +607,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       <option value="lumo-lite">LUMO Lite (Fast)</option>
                       <option value="lumo-pro">LUMO Pro (Recommended)</option>
                       <option value="lumo-pro-ultra">LUMO Pro Ultra (Deep)</option>
-                      <option value="lumo-pro-ultra">Argon Ultra (Flagship)</option>
-                    </select>
+</select>
                   </div>
 
                   <button

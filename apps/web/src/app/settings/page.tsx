@@ -242,8 +242,7 @@ export default function SettingsPage() {
               <option value="lumo-lite">⚡ LUMO Lite — Fast everyday responses (32K)</option>
               <option value="lumo-pro">✦ LUMO Pro — Balanced reasoning &amp; coding (64K)</option>
               <option value="lumo-pro-ultra">🚀 LUMO Pro Ultra — Deep architecture &amp; analysis (128K)</option>
-              <option value="lumo-pro-ultra">🔥 Argon Ultra — Flagship maximum precision (128K)</option>
-            </select>
+</select>
           </div>
 
           <div className={styles.fieldRow}>

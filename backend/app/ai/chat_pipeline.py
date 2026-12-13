@@ -723,7 +723,7 @@ class UnifiedChatPipeline:
                 "lumo-lite": 2,
                 "lumo-pro": 4,
                 "lumo-pro-ultra": 6,
-                "lumo-argon-ultra": 12,
+                "lumo-pro-ultra": 12,
             }
             cont_ctrl = ArgonContinuationController(
                 context_window_tokens=model.context_window,

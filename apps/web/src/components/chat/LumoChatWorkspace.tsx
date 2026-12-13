@@ -270,20 +270,6 @@ const DEFAULT_LUMO_MODELS: LumoModelCard[] = [
     fallbackChain: "Up to 32,768 output tokens + multi-part continuation",
     strengths: "Complex programming & deep reasoning",
   },
-  {
-    id: "lumo-argon-ultra",
-    displayName: "LUMO Argon Ultra",
-    badge: "Flagship • Max Capacity",
-    description: "Highest practical generation capacity with controlled continuation and no artificial LUMO cap.",
-    contextWindow: "128K context",
-    maxOutputTokens: 32768,
-    allowedThinkingModes: ["high"],
-    available: true,
-    primaryProvider: "LUMO Neural Core",
-    primaryModel: "lumo-neural-v3",
-    fallbackChain: "Provider max capacity + up to 12 seamless continuations",
-    strengths: "Very large codegen & exhaustive long-form",
-  },
 ];
 
 const EXT_MAP: Record<string, string> = {
@@ -1532,7 +1518,7 @@ export const LumoChatWorkspace: React.FC<{
   useEffect(() => {
     if (typeof window === "undefined") return;
     const rawSm = window.localStorage.getItem("lumo_selected_model");
-    const sm = rawSm === "lumo-max" ? "lumo-argon-ultra" : rawSm;
+    const sm = rawSm === "lumo-max" ? "lumo-pro-ultra" : rawSm;
     if (sm && availableModels.some((m) => m.id === sm)) setModelSlug(sm);
   }, [availableModels]);
 
@@ -1806,7 +1792,7 @@ export const LumoChatWorkspace: React.FC<{
       badge.autoAppliedFeature = `${detected.icon} ${detected.label}`;
       if (detected.toolId === "deep_research") {
         effectiveWebSearch = true;
-        if (autoRouteEnabled) effectiveModel = "lumo-argon-ultra";
+        if (autoRouteEnabled) effectiveModel = "lumo-pro-ultra";
       } else if (detected.toolId === "vision_debug" && autoRouteEnabled) {
         effectiveModel = "lumo-pro";
       } else if (detected.toolId === "repo_analyzer" && autoRouteEnabled) {
@@ -1907,7 +1893,7 @@ export const LumoChatWorkspace: React.FC<{
             const rtData = await rtRes.json().catch(() => null);
             if (rtRes.ok && rtData?.decision) {
               const rawChosen = String(rtData.decision.selected_model || modelSlug);
-              const chosen = rawChosen === "lumo-max" ? "lumo-argon-ultra" : rawChosen;
+              const chosen = rawChosen === "lumo-max" ? "lumo-pro-ultra" : rawChosen;
               effectiveModel = availableModels.some((m) => m.id === chosen) ? chosen : modelSlug;
               effectiveThink =
                 rtData.decision.thinking_mode === "high"
@@ -1937,7 +1923,7 @@ export const LumoChatWorkspace: React.FC<{
         /\b(longest|novel|full story|complete story|entire app|full codebase|multi-file|book|chapter|1000 lines|unlimited|argon)\b/.test(lower) ||
         promptToSend.length > 900
       ) {
-        effectiveModel = "lumo-argon-ultra";
+        effectiveModel = "lumo-pro-ultra";
         effectiveThink = "deep";
       } else if (
         /\b(architect|system design|debug|refactor|algorithm|research|analyze|deep|long story|story|essay|guide)\b/.test(lower) ||

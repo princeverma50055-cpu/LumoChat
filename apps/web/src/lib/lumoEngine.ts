@@ -11,7 +11,6 @@ export const ALLOWED_MODELS: Record<string, { name: string; maxTokens: number; t
   "lumo-lite": { name: "⚡ LUMO Lite", maxTokens: 512, targetLines: 60, modes: ["fast"], tier: 1 },
   "lumo-pro": { name: "✦ LUMO Pro", maxTokens: 4096, targetLines: 1500, modes: ["fast", "standard", "high"], tier: 2 },
   "lumo-pro-ultra": { name: "🚀 LUMO Pro Ultra", maxTokens: 16384, targetLines: 5000, modes: ["standard", "high"], tier: 3 },
-  "lumo-argon-ultra": { name: "🔥 LUMO Argon Ultra", maxTokens: 32768, targetLines: 14500, modes: ["high"], tier: 4 },
 };
 
 export function evaluateSafeArithmetic(input: string): string | null {

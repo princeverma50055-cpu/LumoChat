@@ -10,7 +10,6 @@ OFFICIAL_LUMO_MODEL_IDS: Tuple[str, ...] = (
     "lumo-lite",
     "lumo-pro",
     "lumo-pro-ultra",
-    "lumo-argon-ultra",
 )
 
 NVIDIA_DEFAULT_BASE_URL = "[https://integrate.api.nvidia.com/v1](https://integrate.api.nvidia.com/v1)"
@@ -318,36 +317,6 @@ class ModelRegistry:
                 badge="Deep • 32K tok",
                 description="Complex programming, deep reasoning, and large multi-file generation (up to 32K tokens).",
             ),
-            "lumo-argon-ultra": AIModelConfig(
-                slug="lumo-argon-ultra",
-                display_name="LUMO Argon Ultra",
-                provider_type="nvidia_nim",
-                base_url=nvidia_url,
-                context_window=131072,
-                supports_vision=True,
-                supports_tools=True,
-                is_default=False,
-                power_tier=4,
-                max_output_tokens=32768,
-                enforce_tier_output_cap=False,
-                target_lines=14500,
-                allowed_thinking_modes=["deep", "high"],
-                default_thinking_mode="high",
-                default_temperature=1.0,
-                default_top_p=0.95,
-                enable_thinking=True,
-                upstream_model_id=nvidia_model,
-                checkpoint_mapping=nvidia_model,
-                model_version="3.0-argon-ultra",
-                supported_tasks=["multi-stage-projects", "long-form-generation", "controlled-continuation", "vision", "deep-reasoning"],
-                hardware_requirements="NVIDIA NIM API (Shared Nemotron 3 Ultra 550B + Continuation)",
-                usage_limits="Provider maximum output capacity + up to 12 seamless continuations",
-                unlimited_product_mode=True,
-                supports_chunk_continuation=True,
-                is_official_profile=True,
-                badge="Flagship • Max Capacity",
-                description="Highest generation capacity with controlled continuation and no artificial LUMO output cap.",
-            ),
             "lumo-7b-instruct": AIModelConfig(
                 slug="lumo-7b-instruct",
                 display_name="LUMO 7B Instruct",
@@ -422,8 +391,7 @@ class ModelRegistry:
         }
 
         self._aliases: Dict[str, str] = {
-            "lumo-max": "lumo-argon-ultra",
-            "argon-ultra": "lumo-argon-ultra",
+            "lumo-max": "lumo-pro-ultra",
         }
 
     def get_model(self, slug: str) -> AIModelConfig:

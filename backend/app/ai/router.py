@@ -35,12 +35,11 @@ class LumoModelRouter:
         "lumo-lite",
         "lumo-pro",
         "lumo-pro-ultra",
-        "lumo-argon-ultra",
+        "lumo-pro-ultra",
     })
 
     MODEL_ALIASES = {
-        "lumo-max": "lumo-argon-ultra",
-        "argon-ultra": "lumo-argon-ultra",
+        "lumo-max": "lumo-pro-ultra",
     }
 
     def __init__(self, registry: ModelRegistry = model_registry) -> None:
@@ -131,7 +130,7 @@ class LumoModelRouter:
         )
 
         if is_argon or word_count > 350:
-            chosen_slug, chosen_think, reason = "lumo-argon-ultra", "high", "auto_flagship_long_generation"
+            chosen_slug, chosen_think, reason = "lumo-pro-ultra", "high", "auto_flagship_long_generation"
         elif is_deep or word_count > 120:
             chosen_slug, chosen_think, reason = "lumo-pro-ultra", "high", "auto_complex_reasoning"
         elif is_code or tools or word_count > 25:

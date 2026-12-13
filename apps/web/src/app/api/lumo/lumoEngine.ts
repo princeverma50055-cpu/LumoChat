@@ -99,20 +99,6 @@ export const ALLOWED_MODELS: Record<string, LumoModelSpec> = {
     topP: 0.95,
     systemPersona: "Operate as a Principal Architect for complex programming and multi-step reasoning.",
   },
-  "lumo-argon-ultra": {
-    id: "lumo-argon-ultra",
-    name: "🔥 LUMO Argon Ultra",
-    badge: "Flagship • Max Capacity",
-    description: "Highest practical generation capacity with controlled continuation and no artificial LUMO output cap.",
-    contextWindow: "128K context",
-    maxTokens: 32768,
-    targetLines: 14500,
-    modes: ["deep", "high"],
-    tier: 4,
-    defaultTemperature: 1.0,
-    topP: 0.95,
-    systemPersona: "Operate at maximum engineering capacity with controlled continuation.",
-  },
 };
 
 const FORBIDDEN_EXTERNAL_HOSTS = new Set([

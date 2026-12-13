@@ -21,7 +21,7 @@ TIER_SYSTEM_DIRECTIVES: Dict[int, str] = {
     1: "Operating as LUMO Lite: prioritize speed, clarity, and direct concise answers (max 512 tokens).",
     2: "Operating as LUMO Pro: balance clarity with structured explanations, debugging, and working code (max 4,096 tokens).",
     3: "Operating as LUMO Pro Ultra: deliver deep multi-step reasoning, architecture, and large code generation (max 16,384 tokens).",
-    4: "Operating as LUMO Argon Ultra (Flagship): deliver exhaustive, production-ready engineering and long-form precision without artificial truncation.",
+    4: "Operating as LUMO Pro Ultra (Flagship): deliver exhaustive, production-ready engineering and long-form precision without artificial truncation.",
 }
 
 

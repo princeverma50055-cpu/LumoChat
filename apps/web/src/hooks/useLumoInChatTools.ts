@@ -592,11 +592,7 @@ export function useLumoInChatTools({
           setIsToolRunning(false); setToolMeta(null);
           if (dec?.selected_model) {
             onToast(`🧭 Routed to ${dec.selected_model}`);
-            await onFallbackChat(cleanPrompt, {
-              modelSlug: dec.selected_model === "lumo-max" ? "lumo-argon-ultra" : dec.selected_model,
-              thinkingLevel: dec.thinking_mode || "standard",
-              attachments,
-            });
+            await onFallbackChat(cleanPrompt, );
             return;
           }
         }

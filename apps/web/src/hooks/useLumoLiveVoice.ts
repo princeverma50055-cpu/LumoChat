@@ -329,7 +329,7 @@ export function useLumoLiveVoice({
             history: historyProvider().slice(-8),
             persona_id: voicePersona,
             language: voiceLang,
-            model_slug: modelSlug === "lumo-argon-ultra" ? "lumo-pro" : modelSlug,
+            model_slug: modelSlug === "lumo-pro-ultra" ? "lumo-pro" : modelSlug,
             speed: 1.0,
           }),
           signal: ctrl.signal,

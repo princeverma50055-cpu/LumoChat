@@ -44,7 +44,7 @@ function makeRequestId(): string {
 
 function normalizeModelSlug(raw: unknown): string {
   const s = String(raw ?? "lumo-pro").trim().toLowerCase();
-  if (s === "lumo-max" || s === "argon-ultra") return "lumo-argon-ultra";
+  if (s === "lumo-max" || s === "argon-ultra") return "lumo-pro-ultra";
   return s || "lumo-pro";
 }
 

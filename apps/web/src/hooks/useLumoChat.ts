@@ -119,7 +119,7 @@ function formatLumoModelLabel(slug: string): string {
   if (s === "lumo-lite") return "LUMO Lite";
   if (s === "lumo-pro") return "LUMO Pro";
   if (s === "lumo-pro-ultra") return "LUMO Pro Ultra";
-  if (s === "lumo-argon-ultra" || s === "lumo-max") return "LUMO Argon Ultra";
+  if (s === "lumo-pro-ultra" || s === "lumo-max") return "LUMO PRO ULTRA";
   return "LUMO";
 }
 

@@ -20,6 +20,22 @@ export type LiveVoicePersonaId =
 
 export type LiveVoiceLang = "hinglish" | "hi" | "en" | "auto";
 
+export type DetectedEmotion =
+  | "Conversational"
+  | "Frustrated"
+  | "Stressed"
+  | "Excited"
+  | "Urgent"
+  | "Curious";
+
+export interface LiveVoiceTurn {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  emotion?: DetectedEmotion;
+  timestamp: number;
+}
+
 interface UseLumoLiveVoiceOptions {
   modelSlug: string;
   historyProvider: () => Array<{ role: string; content: string }>;
@@ -30,6 +46,161 @@ const SILENT_WAV_DATA_URL =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
 const FENCE_STRIP_RE = /```[\s\S]*?```/g;
+
+const PERSONA_TUNING: Record<
+  LiveVoicePersonaId,
+  { gender: "male" | "female"; rate: number; pitch: number; styleHint: string }
+> = {
+  "kabir-hinglish": {
+    gender: "male",
+    rate: 1.02,
+    pitch: 0.98,
+    styleHint: "Speak like Kabir — a warm, sharp, friendly Indian tech companion in natural Hinglish.",
+  },
+  "meera-hi": {
+    gender: "female",
+    rate: 0.98,
+    pitch: 1.06,
+    styleHint: "Speak like Meera — empathetic, articulate, and warm in natural Hindi/Hinglish.",
+  },
+  "aria-en": {
+    gender: "female",
+    rate: 1.02,
+    pitch: 1.04,
+    styleHint: "Speak like Aria — crisp, expressive, human-like English.",
+  },
+  "nova-pro": {
+    gender: "female",
+    rate: 1.05,
+    pitch: 1.0,
+    styleHint: "Speak like Nova — confident, executive, concise, and high-clarity.",
+  },
+  "atlas-calm": {
+    gender: "male",
+    rate: 0.94,
+    pitch: 0.92,
+    styleHint: "Speak like Atlas — calm, grounded, reassuring, and thoughtful.",
+  },
+};
+
+function detectEmotionAndTone(text: string): {
+  emotion: DetectedEmotion;
+  toneGuide: string;
+  rateDelta: number;
+  pitchDelta: number;
+} {
+  const t = text.toLowerCase();
+  if (/(gussa|angry|bakwas|bekar|frustrat|nahi chal|kaam nahi|hate|worst|irritat|dimag kharab)/.test(t)) {
+    return {
+      emotion: "Frustrated",
+      toneGuide:
+        "The user sounds frustrated. Stay calm, validate briefly like a caring human, skip excuses, and give a clear direct fix.",
+      rateDelta: -0.04,
+      pitchDelta: -0.03,
+    };
+  }
+  if (/(sad|dukhi|akela|tension|stress|worried|pareshan|dar|scared|tired|thak|cry|depress)/.test(t)) {
+    return {
+      emotion: "Stressed",
+      toneGuide:
+        "The user sounds stressed or low. Respond with genuine warmth, gentle human empathy, and calm reassurance.",
+      rateDelta: -0.06,
+      pitchDelta: -0.02,
+    };
+  }
+  if (/(awesome|mast|badhiya|great|happy|khush|wow|shandar|love|excited|maza|yay|congrats)/.test(t)) {
+    return {
+      emotion: "Excited",
+      toneGuide:
+        "The user is happy and energized. Match their upbeat energy warmly and naturally.",
+      rateDelta: 0.04,
+      pitchDelta: 0.04,
+    };
+  }
+  if (/(jaldi|urgent|fast|quick|abhi|turant|asap|fatafat)/.test(t)) {
+    return {
+      emotion: "Urgent",
+      toneGuide:
+        "The user is in a hurry. Give an ultra-crisp, direct answer in 1-2 short spoken sentences.",
+      rateDelta: 0.06,
+      pitchDelta: 0.0,
+    };
+  }
+  if (/(\?|kaise|kyun|kya|what|why|how|explain|samjhao|batao)/.test(t)) {
+    return {
+      emotion: "Curious",
+      toneGuide:
+        "The user is curious. Explain clearly in natural spoken language with a concrete relatable example.",
+      rateDelta: 0.0,
+      pitchDelta: 0.01,
+    };
+  }
+  return {
+    emotion: "Conversational",
+    toneGuide:
+      "Respond naturally like a realistic, intelligent human friend — warm, concise, and easy to listen to.",
+    rateDelta: 0.0,
+    pitchDelta: 0.0,
+  };
+}
+
+function cleanTextForSpeech(raw: string): string {
+  return raw
+    .replace(FENCE_STRIP_RE, " Code snippet is shown on screen. ")
+    .replace(/https?:\/\/\S+/g, "link")
+    .replace(/[#*_`>~|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function splitIntoSpeechChunks(text: string, maxLen = 220): string[] {
+  const cleaned = cleanTextForSpeech(text);
+  if (!cleaned) return [];
+  const sentences = cleaned.split(/(?<=[.!?।])\s+/);
+  const chunks: string[] = [];
+  let current = "";
+  for (const s of sentences) {
+    if (!s.trim()) continue;
+    if ((current + " " + s).trim().length <= maxLen) {
+      current = (current + " " + s).trim();
+    } else {
+      if (current) chunks.push(current);
+      current = s.trim();
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+function selectBestBrowserVoice(
+  voices: SpeechSynthesisVoice[],
+  lang: LiveVoiceLang,
+  persona: LiveVoicePersonaId
+): SpeechSynthesisVoice | null {
+  if (!voices.length) return null;
+  const targetPrefix = lang === "hi" ? "hi" : "en";
+  const wantIndian = lang === "hi" || lang === "hinglish" || lang === "auto";
+  const wantFemale = PERSONA_TUNING[persona].gender === "female";
+
+  const scored = voices.map((v) => {
+    const name = v.name.toLowerCase();
+    const vLang = v.lang.toLowerCase();
+    let score = 0;
+    if (vLang.startsWith(targetPrefix)) score += 6;
+    if (wantIndian && (vLang.includes("in") || name.includes("india"))) score += 6;
+    if (/(google|natural|neural|online|premium|enhanced)/.test(name)) score += 5;
+    if (wantFemale && /(female|swara|heera|neerja|aditi|priya|ananya|aria|samantha|zira)/.test(name)) {
+      score += 4;
+    }
+    if (!wantFemale && /(male|madhur|prabhat|ravi|kabir|daniel|alex|david|guy)/.test(name)) {
+      score += 4;
+    }
+    return { v, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0]?.v || voices[0];
+}
 
 /**
  * Compresses large phone camera photos/screenshots client-side to JPEG (~150-800 KB)
@@ -82,7 +253,6 @@ export async function compressImageFileToDataUrl(
     ctx.drawImage(img, 0, 0, width, height);
 
     let compressed = canvas.toDataURL("image/jpeg", quality);
-    // Second pass if still > 1.2 MB base64 (~900 KB binary)
     if (compressed.length > 1_600_000) {
       compressed = canvas.toDataURL("image/jpeg", 0.68);
     }
@@ -108,7 +278,15 @@ export function useLumoLiveVoice({
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [liveBars, setLiveBars] = useState<number[]>(() => Array(20).fill(18));
 
+  // Pro Voice States
+  const [detectedEmotion, setDetectedEmotion] = useState<DetectedEmotion>("Conversational");
+  const [handsFree, setHandsFree] = useState(true);
+  const [voiceSpeed, setVoiceSpeed] = useState(1.0);
+  const [voiceTurns, setVoiceTurns] = useState<LiveVoiceTurn[]>([]);
+
   const activeRef = useRef(false);
+  const handsFreeRef = useRef(handsFree);
+  const emotionTuningRef = useRef({ rateDelta: 0, pitchDelta: 0 });
   const recognitionRef = useRef<any>(null);
   const abortRef = useRef<AbortController | null>(null);
   const playerRef = useRef<HTMLAudioElement | null>(null);
@@ -118,28 +296,110 @@ export function useLumoLiveVoice({
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rafRef = useRef<number | null>(null);
   const ttsKeepAliveRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    handsFreeRef.current = handsFree;
+  }, [handsFree]);
+
+  // Preload browser voices on Chrome/Android
+  useEffect(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.getVoices();
+    }
+  }, []);
+
+  const stopMicVisualizer = useCallback(() => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+  }, []);
+
+  const startMicVisualizer = useCallback(async () => {
+    stopMicVisualizer();
+
+    // Fallback smooth wave if getUserMedia is unavailable
+    const startFallbackWave = () => {
+      let tick = 0;
+      const animate = () => {
+        if (!activeRef.current) return;
+        tick += 0.2;
+        const bars: number[] = [];
+        for (let b = 0; b < 20; b++) {
+          bars.push(Math.round(20 + Math.abs(Math.sin(tick + b * 0.45)) * 66));
+        }
+        setLiveBars(bars);
+        rafRef.current = requestAnimationFrame(animate);
+      };
+      animate();
+    };
+
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      startFallbackWave();
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!activeRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      mediaStreamRef.current = stream;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+
+      const renderBars = () => {
+        if (!activeRef.current) return;
+        analyser.getByteFrequencyData(data);
+        const bars: number[] = [];
+        for (let i = 0; i < 20; i++) {
+          const val = data[i % data.length] || 0;
+          bars.push(Math.max(14, Math.min(96, Math.round((val / 255) * 96))));
+        }
+        setLiveBars(bars);
+        rafRef.current = requestAnimationFrame(renderBars);
+      };
+      renderBars();
+    } catch {
+      startFallbackWave();
+    }
+  }, [stopMicVisualizer]);
 
   const clearTimers = useCallback(() => {
     if (restartTimerRef.current) {
       clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
     }
-    if (rafRef.current) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
     if (ttsKeepAliveRef.current) {
       clearInterval(ttsKeepAliveRef.current);
       ttsKeepAliveRef.current = null;
     }
-  }, []);
+    stopMicVisualizer();
+  }, [stopMicVisualizer]);
 
   const unlockMobileAudio = useCallback(() => {
     if (typeof window === "undefined") return;
     try {
-      if (!playerRef.current) {
-        playerRef.current = new Audio();
-      }
+      if (!playerRef.current) playerRef.current = new Audio();
       const el = playerRef.current;
       el.src = SILENT_WAV_DATA_URL;
       el.volume = 0.01;
@@ -152,6 +412,13 @@ export function useLumoLiveVoice({
         .catch(() => {
           el.volume = 1.0;
         });
+
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const silentUtter = new SpeechSynthesisUtterance("");
+        silentUtter.volume = 0;
+        window.speechSynthesis.speak(silentUtter);
+      }
     } catch {
       // Non-fatal
     }
@@ -191,11 +458,8 @@ export function useLumoLiveVoice({
       }
       recognitionRef.current = null;
     }
-    if (rafRef.current) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-  }, []);
+    stopMicVisualizer();
+  }, [stopMicVisualizer]);
 
   const speakBrowserFallback = useCallback(
     (text: string, onDone: () => void) => {
@@ -203,6 +467,7 @@ export function useLumoLiveVoice({
         onDone();
         return;
       }
+
       let finished = false;
       const finishOnce = () => {
         if (finished) return;
@@ -214,9 +479,17 @@ export function useLumoLiveVoice({
         onDone();
       };
 
-      const utter = new SpeechSynthesisUtterance(text.slice(0, 1200));
-      utter.lang = voiceLang === "hi" ? "hi-IN" : "en-IN";
-      utter.rate = 1.0;
+      const tuning = PERSONA_TUNING[voicePersona];
+      const emo = emotionTuningRef.current;
+      const utter = new SpeechSynthesisUtterance(cleanTextForSpeech(text).slice(0, 1200));
+      utter.lang = voiceLang === "hi" ? "hi-IN" : voiceLang === "en" ? "en-US" : "en-IN";
+      utter.rate = Math.max(0.8, Math.min(1.3, tuning.rate * voiceSpeed + emo.rateDelta));
+      utter.pitch = Math.max(0.8, Math.min(1.25, tuning.pitch + emo.pitchDelta));
+
+      const voices = window.speechSynthesis.getVoices();
+      const chosen = selectBestBrowserVoice(voices, voiceLang, voicePersona);
+      if (chosen) utter.voice = chosen;
+
       utter.onend = finishOnce;
       utter.onerror = finishOnce;
 
@@ -228,7 +501,7 @@ export function useLumoLiveVoice({
         } catch {
           // Ignore
         }
-      }, 6000);
+      }, 5000);
 
       setTimeout(() => {
         try {
@@ -237,33 +510,35 @@ export function useLumoLiveVoice({
         } catch {
           finishOnce();
         }
-      }, 60);
+      }, 40);
     },
-    [voiceLang]
+    [voiceLang, voicePersona, voiceSpeed]
   );
 
   const startLiveVoiceTurnRef = useRef<() => void>(() => {});
 
-  const scheduleNextListen = useCallback(
-    (delayMs = 380) => {
-      if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
-      if (!activeRef.current) {
-        setVoiceOrbState("idle");
-        return;
+  const scheduleNextListen = useCallback((delayMs = 380) => {
+    if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
+    if (!activeRef.current || !handsFreeRef.current) {
+      setVoiceOrbState("idle");
+      if (!handsFreeRef.current) {
+        setVoiceTalkCaption("Tap the orb to speak again");
       }
-      restartTimerRef.current = setTimeout(() => {
-        if (activeRef.current) startLiveVoiceTurnRef.current();
-      }, delayMs);
-    },
-    []
-  );
+      return;
+    }
+    restartTimerRef.current = setTimeout(() => {
+      if (activeRef.current && handsFreeRef.current) {
+        startLiveVoiceTurnRef.current();
+      }
+    }, delayMs);
+  }, []);
 
   const drainQueue = useCallback(() => {
     if (playingRef.current) return;
     const next = queueRef.current.shift();
     if (!next) {
       if (streamDoneRef.current) {
-        if (activeRef.current) {
+        if (activeRef.current && handsFreeRef.current) {
           setVoiceTalkCaption("Listening… speak anytime");
           scheduleNextListen(360);
         } else {
@@ -302,6 +577,61 @@ export function useLumoLiveVoice({
     }
   }, [scheduleNextListen, speakBrowserFallback]);
 
+  const enqueueTextForSpeech = useCallback(
+    (fullText: string) => {
+      const chunks = splitIntoSpeechChunks(fullText);
+      for (const c of chunks) {
+        queueRef.current.push({ text: c });
+      }
+      drainQueue();
+    },
+    [drainQueue]
+  );
+
+  /**
+   * Bulletproof fallback to /api/lumo whenever /api/lumo/voice fails or returns empty.
+   */
+  const fetchChatFallbackReply = useCallback(
+    async (
+      spoken: string,
+      emotionGuide: string,
+      signal: AbortSignal
+    ): Promise<string> => {
+      const personaHint = PERSONA_TUNING[voicePersona].styleHint;
+      const systemPrompt = [
+        "You are LUMO Live Voice — a realistic, emotionally intelligent human-like AI companion.",
+        personaHint,
+        emotionGuide,
+        "VOICE RULES: Answer naturally in 2 to 4 spoken sentences. No markdown, no asterisks, no bullet lists. Match the user's language (Hinglish/Hindi/English).",
+      ].join(" ");
+
+      const res = await fetch("/api/lumo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({
+          model: modelSlug || "lumo-lite",
+          stream: false,
+          messages: [
+            { role: "system", content: systemPrompt },
+            ...historyProvider().slice(-6),
+            { role: "user", content: spoken },
+          ],
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      return String(
+        data?.reply ||
+          data?.content ||
+          data?.message?.content ||
+          data?.choices?.[0]?.message?.content ||
+          ""
+      ).trim();
+    },
+    [historyProvider, modelSlug, voicePersona]
+  );
+
   const sendLiveVoicePrompt = useCallback(
     async (spokenText: string) => {
       const clean = spokenText.trim();
@@ -310,14 +640,24 @@ export function useLumoLiveVoice({
         return;
       }
 
+      const emo = detectEmotionAndTone(clean);
+      setDetectedEmotion(emo.emotion);
+      emotionTuningRef.current = { rateDelta: emo.rateDelta, pitchDelta: emo.pitchDelta };
+
+      setVoiceTurns((prev) => [
+        ...prev.slice(-14),
+        { id: `u-${Date.now()}`, role: "user", text: clean, emotion: emo.emotion, timestamp: Date.now() },
+      ]);
+
       stopAudioOnly();
       streamDoneRef.current = false;
       setVoiceOrbState("processing");
-      setVoiceTalkCaption(`You: “${clean}” — LUMO is replying…`);
+      setVoiceTalkCaption(`You: “${clean}” — LUMO is thinking…`);
 
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       let fullReply = "";
+      let receivedSpeechChunk = false;
 
       try {
         const res = await fetch("/api/lumo/voice", {
@@ -326,65 +666,82 @@ export function useLumoLiveVoice({
           body: JSON.stringify({
             action: "turn",
             transcript: clean,
+            emotion: emo.emotion,
+            tone_guide: emo.toneGuide,
             history: historyProvider().slice(-8),
             persona_id: voicePersona,
             language: voiceLang,
-            model_slug: modelSlug === "lumo-pro-ultra" ? "lumo-pro" : modelSlug,
-            speed: 1.0,
+            model_slug: modelSlug || "lumo-lite",
+            speed: voiceSpeed,
           }),
           signal: ctrl.signal,
         });
 
-        if (!res.ok || !res.body) {
-          const errObj = await res.json().catch(() => ({}));
-          setVoiceTalkCaption(errObj?.detail || "Connection hiccup — listening again…");
-          streamDoneRef.current = true;
-          scheduleNextListen(900);
-          return;
+        if (res.ok && res.body) {
+          await consumeSseStream(
+            res.body,
+            ({ event, data }) => {
+              if (!activeRef.current) return;
+              const payloadStr = data.trim();
+              if (!payloadStr || payloadStr === "[DONE]") return;
+              try {
+                const parsed = JSON.parse(payloadStr);
+                if (event === "token" && typeof parsed.delta === "string") {
+                  fullReply += parsed.delta;
+                  const preview = cleanTextForSpeech(fullReply);
+                  setVoiceTalkCaption(
+                    preview.length > 180 ? `${preview.slice(0, 180)}…` : preview
+                  );
+                } else if (event === "speech_chunk") {
+                  const url =
+                    typeof parsed.audio_data_url === "string" && parsed.audio_data_url
+                      ? parsed.audio_data_url
+                      : undefined;
+                  const text =
+                    typeof parsed.spoken_text === "string" ? parsed.spoken_text : undefined;
+                  if (url || text) {
+                    receivedSpeechChunk = true;
+                    queueRef.current.push({ url, text });
+                    drainQueue();
+                  }
+                } else if (event === "done") {
+                  const committed = String(parsed.full_text || fullReply).trim();
+                  if (committed) fullReply = committed;
+                }
+              } catch {
+                // Ignore non-JSON frames
+              }
+            },
+            ctrl.signal
+          );
         }
 
-        await consumeSseStream(
-          res.body,
-          ({ event, data }) => {
-            if (!activeRef.current) return;
-            const payloadStr = data.trim();
-            if (!payloadStr || payloadStr === "[DONE]") return;
-            try {
-              const parsed = JSON.parse(payloadStr);
-              if (event === "token" && typeof parsed.delta === "string") {
-                fullReply += parsed.delta;
-                const preview = fullReply.replace(/[#*_`]/g, "").trim();
-                setVoiceTalkCaption(
-                  preview.length > 180 ? `${preview.slice(0, 180)}…` : preview
-                );
-              } else if (event === "speech_chunk") {
-                const url =
-                  typeof parsed.audio_data_url === "string" && parsed.audio_data_url
-                    ? parsed.audio_data_url
-                    : undefined;
-                const text =
-                  typeof parsed.spoken_text === "string" ? parsed.spoken_text : undefined;
-                if (url || text) {
-                  queueRef.current.push({ url, text });
-                  drainQueue();
-                }
-              } else if (event === "error") {
-                setVoiceTalkCaption(parsed.error || "Voice error — tap orb to continue");
-              } else if (event === "done") {
-                const committed = String(parsed.full_text || fullReply).trim();
-                if (committed && onTurnCompleted) {
-                  onTurnCompleted(clean, committed);
-                }
-              }
-            } catch {
-              // Ignore non-JSON frames
-            }
-          },
-          ctrl.signal
-        );
+        // Fallback to /api/lumo if /api/lumo/voice failed or returned no text
+        if (!fullReply.trim() && activeRef.current) {
+          const fallbackText = await fetchChatFallbackReply(clean, emo.toneGuide, ctrl.signal);
+          if (fallbackText) {
+            fullReply = fallbackText;
+            const preview = cleanTextForSpeech(fullReply);
+            setVoiceTalkCaption(preview.length > 180 ? `${preview.slice(0, 180)}…` : preview);
+          }
+        }
+
+        // Guarantee LUMO always speaks even if server sent text without speech_chunk
+        if (fullReply.trim() && activeRef.current) {
+          setVoiceTurns((prev) => [
+            ...prev.slice(-14),
+            { id: `a-${Date.now()}`, role: "assistant", text: fullReply, timestamp: Date.now() },
+          ]);
+          onTurnCompleted?.(clean, fullReply);
+          if (!receivedSpeechChunk) {
+            enqueueTextForSpeech(fullReply);
+          }
+        } else if (activeRef.current) {
+          setVoiceTalkCaption("Main sun raha hoon — ek baar phir bolo.");
+        }
       } catch (err) {
         if ((err as Error)?.name !== "AbortError" && activeRef.current) {
-          setVoiceTalkCaption("Reconnecting… speak anytime");
+          setVoiceTalkCaption("Network hiccup — tap orb or speak again");
         }
       } finally {
         abortRef.current = null;
@@ -396,6 +753,8 @@ export function useLumoLiveVoice({
     },
     [
       drainQueue,
+      enqueueTextForSpeech,
+      fetchChatFallbackReply,
       historyProvider,
       modelSlug,
       onTurnCompleted,
@@ -403,6 +762,7 @@ export function useLumoLiveVoice({
       stopAudioOnly,
       voiceLang,
       voicePersona,
+      voiceSpeed,
     ]
   );
 
@@ -426,19 +786,7 @@ export function useLumoLiveVoice({
     activeRef.current = true;
     setVoiceOrbState("listening");
     setVoiceTalkCaption("Listening… speak clearly now");
-
-    let waveTick = 0;
-    const animateWave = () => {
-      if (!activeRef.current) return;
-      waveTick += 0.2;
-      const bars: number[] = [];
-      for (let b = 0; b < 20; b++) {
-        bars.push(Math.round(22 + Math.abs(Math.sin(waveTick + b * 0.45)) * 68));
-      }
-      setLiveBars(bars);
-      rafRef.current = requestAnimationFrame(animateWave);
-    };
-    animateWave();
+    void startMicVisualizer();
 
     const rec = new SpeechRec();
     rec.continuous = false;
@@ -451,7 +799,7 @@ export function useLumoLiveVoice({
 
     rec.onresult = (event: any) => {
       let interim = "";
-      for (let i = 0; i < event.results.length; i++) {
+      for (let i = event.resultIndex; i < event.results.length; i++) {
         const t = event.results[i][0]?.transcript || "";
         if (event.results[i].isFinal) finalSpoken += t + " ";
         else interim += t;
@@ -470,7 +818,6 @@ export function useLumoLiveVoice({
         setVoiceOrbState("error");
         setVoiceTalkCaption("Microphone permission denied. Allow mic in browser settings.");
       }
-      // For no-speech / aborted, let onend perform a single debounced restart
     };
 
     rec.onend = () => {
@@ -504,6 +851,7 @@ export function useLumoLiveVoice({
     clearTimers,
     scheduleNextListen,
     sendLiveVoicePrompt,
+    startMicVisualizer,
     stopAudioOnly,
     stopRecognitionOnly,
     unlockMobileAudio,
@@ -516,7 +864,6 @@ export function useLumoLiveVoice({
 
   const bargeInOrToggleOrb = useCallback(() => {
     if (voiceOrbState === "speaking" || voiceOrbState === "processing") {
-      // Instant barge-in: cut off LUMO and start listening immediately
       abortRef.current?.abort();
       stopAudioOnly();
       startLiveVoiceTurn();
@@ -541,21 +888,12 @@ export function useLumoLiveVoice({
     setVoiceOrbState("idle");
   }, [clearTimers, stopAudioOnly, stopRecognitionOnly]);
 
-  /**
-   * Realistic Neural Read-Aloud for any chat message bubble (speaker icon).
-   * Calls /api/lumo/voice (action: synthesize) -> plays realistic neural MP3,
-   * with automatic fallback to browser SpeechSynthesis if offline.
-   */
   const speakMessage = useCallback(
     async (text: string, msgId?: string) => {
       stopAudioOnly();
       unlockMobileAudio();
 
-      const clean = text
-        .replace(FENCE_STRIP_RE, " Code snippet on screen. ")
-        .replace(/[#*_`>]/g, "")
-        .slice(0, 1800)
-        .trim();
+      const clean = cleanTextForSpeech(text).slice(0, 1800);
       if (!clean) return;
 
       if (msgId) setSpeakingMsgId(msgId);
@@ -570,7 +908,7 @@ export function useLumoLiveVoice({
             text: clean,
             persona_id: voicePersona,
             language: voiceLang,
-            speed: 1.0,
+            speed: voiceSpeed,
           }),
         });
         const data = await res.json().catch(() => null);
@@ -601,13 +939,15 @@ export function useLumoLiveVoice({
         setVoiceOrbState("idle");
       });
     },
-    [speakBrowserFallback, stopAudioOnly, unlockMobileAudio, voiceLang, voicePersona]
+    [speakBrowserFallback, stopAudioOnly, unlockMobileAudio, voiceLang, voicePersona, voiceSpeed]
   );
 
   const stopSpeaking = useCallback(() => {
     stopAudioOnly();
     setVoiceOrbState("idle");
   }, [stopAudioOnly]);
+
+  const clearVoiceTurns = useCallback(() => setVoiceTurns([]), []);
 
   useEffect(() => {
     return () => {
@@ -630,6 +970,13 @@ export function useLumoLiveVoice({
     setVoiceLang,
     speakingMsgId,
     liveBars,
+    detectedEmotion,
+    handsFree,
+    setHandsFree,
+    voiceSpeed,
+    setVoiceSpeed,
+    voiceTurns,
+    clearVoiceTurns,
     startLiveVoiceTurn,
     bargeInOrToggleOrb,
     closeVoiceTalk,

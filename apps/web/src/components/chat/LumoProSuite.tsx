@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import type { VoiceState, VoiceTurn } from "@/hooks/useLumoLiveVoice";
+import type { LiveVoiceOrbState as VoiceState, LiveVoiceTurn as VoiceTurn } from "@/hooks/useLumoLiveVoice";
 
 export type ResponseTone = "balanced" | "concise" | "expert" | "hinglish";
 
@@ -98,14 +98,14 @@ export function LumoLiveVoiceModal({
       ? "radial-gradient(circle, #60a5fa 0%, #2563eb 55%, #1e1b4b 100%)"
       : state === "speaking"
       ? "radial-gradient(circle, #34d399 0%, #059669 55%, #064e3b 100%)"
-      : state === "thinking"
+      : state === "processing"
       ? "radial-gradient(circle, #c084fc 0%, #7c3aed 55%, #2e1065 100%)"
       : "radial-gradient(circle, #818cf8 0%, #4338ca 60%, #0f172a 100%)";
 
   const statusLabel =
     state === "listening"
       ? "Sun raha hoon... Bolo"
-      : state === "thinking"
+      : state === "processing"
       ? "Samajh kar jawab bana raha hoon..."
       : state === "speaking"
       ? "Bol raha hoon (Barge-in ke liye tap karo)"

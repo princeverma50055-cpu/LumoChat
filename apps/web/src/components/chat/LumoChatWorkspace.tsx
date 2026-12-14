@@ -36,6 +36,7 @@ import {
   LiveVoicePersonaId,
   useLumoLiveVoice,
 } from "../../hooks/useLumoLiveVoice";
+import { LumoProToolbar, enhanceRoughPrompt, exportChatAsMarkdown, type ResponseTone } from "./LumoProSuite";
 import {
   IN_CHAT_TOOL_PLACEHOLDERS,
   isNaturalFileCreationPrompt,
@@ -1409,6 +1410,10 @@ export const LumoChatWorkspace: React.FC<{
       injectChatExchange(userText, assistantText, modelSlug);
     },
   });
+
+  const [proTone, setProTone] = useState<ResponseTone>("balanced");
+  const [pinnedVault, setPinnedVault] = useState<string[]>([]);
+  const [vaultOpen, setVaultOpen] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -2928,6 +2933,24 @@ export const LumoChatWorkspace: React.FC<{
                   placeholder="Project name"
                   className="w-full px-3 py-1.5 text-xs"
                 />
+
+            <LumoProToolbar
+              tone={proTone}
+              onToneChange={setProTone}
+              onEnhancePrompt={() => setInput((prev: string) => enhanceRoughPrompt(prev))}
+              onExportChat={() => exportChatAsMarkdown((activeBranch as any[]).map((m: any) => ({ role: m.role, content: String(m.content || "") })))}
+              pinnedCount={pinnedVault.length}
+              onOpenPins={() => setVaultOpen((v) => !v)}
+            />
+            {vaultOpen ? (
+              <div style={{ marginBottom: 8, padding: 10, borderRadius: 12, background: "rgba(15,23,42,0.92)", border: "1px solid rgba(251,191,36,0.35)", fontSize: 12, color: "#e2e8f0" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                  <strong>📌 Pinned Vault ({pinnedVault.length})</strong>
+                  <button type="button" onClick={() => { const last = [...(activeBranch as any[])].reverse().find((m: any) => m.role === "assistant"); if (last?.content) setPinnedVault((p) => [String(last.content).slice(0, 280), ...p.slice(0, 9)]); }} style={{ background: "#2563eb", color: "#fff", border: "none", borderRadius: 6, padding: "2px 8px", fontSize: 11, cursor: "pointer" }}>+ Pin Last Reply</button>
+                </div>
+                {pinnedVault.length === 0 ? <div style={{ color: "#94a3b8" }}>Koi pinned message nahi hai. &ldquo;+ Pin Last Reply&rdquo; dabakar save karo.</div> : pinnedVault.map((item, i) => <div key={i} style={{ padding: "4px 0", borderTop: "1px solid rgba(148,163,184,0.15)" }}>{item}</div>)}
+              </div>
+            ) : null}
                 <textarea
                   rows={2}
                   value={newProjectInstructions}

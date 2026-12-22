@@ -1,0 +1,15 @@
+# Never commit raw corpora, processed dumps, or tokenized binary shards to Git
+raw/*
+!raw/.gitkeep
+processed/*
+!processed/.gitkeep
+tokenized/*
+!tokenized/.gitkeep
+evaluation/*
+!evaluation/.gitkeep
+*.bin
+*.parquet
+*.jsonl
+*.csv
+*.sqlite
+*.db

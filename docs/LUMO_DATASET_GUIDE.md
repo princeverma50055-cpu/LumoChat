@@ -1,15 +1,3 @@
-
-* **VALIDATION:** Confirm file exists at `docs/LUMO_TOKENIZER_GUIDE.md`.
-* **INTEGRATION:** Part 19 tokenizer documentation.
-
----
-
-### FILE: `docs/LUMO_DATASET_GUIDE.md`
-* **ACTION:** ADD
-* **PURPOSE:** Documents the A–Z dataset engineering pipeline: legal provenance enforcement, streaming multi-format ingestion, code-safe cleaning & PII redaction, quality filtering, exact + MinHash LSH near-deduplication, eval contamination guard, deterministic splits, and memory-mapped `uint32` token shards.
-* **DEPENDENCIES:** `services/lumo-foundation/lumo_foundation/data/*`, `data/README.md`.
-* **COMPLETE CODE:**
-
 ```markdown
 # LUMO Pro — Dataset Engineering & Governance Guide
 

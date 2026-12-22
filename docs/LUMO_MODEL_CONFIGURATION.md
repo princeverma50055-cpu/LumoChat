@@ -1,15 +1,3 @@
-
-* **VALIDATION:** Confirm file exists at `docs/LUMO_FOUNDATION_ARCHITECTURE.md`.
-* **INTEGRATION:** Part 19 architectural reference documentation.
-
----
-
-### FILE: `docs/LUMO_MODEL_CONFIGURATION.md`
-* **ACTION:** ADD
-* **PURPOSE:** Documents `LumoProConfig` parameters, invariants, experimental scaling presets (`tiny-cpu`, `50m`, `100m`, `500m`), exact analytical parameter counts, and weight memory footprints without making unverified frontier claims.
-* **DEPENDENCIES:** `services/lumo-foundation/lumo_foundation/model/config.py`.
-* **COMPLETE CODE:**
-
 ```markdown
 # LUMO Pro — Model Configuration & Scaling Presets
 

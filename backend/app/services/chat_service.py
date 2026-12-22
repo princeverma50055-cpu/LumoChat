@@ -1,24 +1,35 @@
+from __future__ import annotations
+
+import logging
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import AsyncGenerator, Dict, List, Optional
 from uuid import UUID
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.cognitive_pipeline import cognitive_pipeline
-from app.ai.orchestrator import AIOrchestrator, ai_orchestrator
+from app.ai.lumo_adapter import (
+    OFFICIAL_MODEL_ID,
+    LumoBackendInferenceAdapter,
+    LumoInferenceUnavailableError,
+    lumo_inference_adapter,
+)
+from app.ai.registry import model_registry
 from app.ai.telemetry import usage_tracker
-from app.core.service_bridge import get_memory_brain
-from app.models.chat import Conversation, Message, SharedConversation
+from app.models.chat import SharedConversation
 from app.repositories.chat_repo import (
     ConversationRepository,
     MessageRepository,
     ProjectRepository,
     SharedConversationRepository,
 )
-from app.schemas.ai import ChatMessageInput, InferenceGenerateRequest
 from app.schemas.chat import MessageSendRequest
 from app.security.ai_guardrails import ai_guardrails
+
+logger = logging.getLogger("lumo.services.chat")
+
+DEFAULT_SYSTEM_PROMPT = "You are LUMO Pro, an independent self-hosted AI assistant built by ProjectX Hub."
 
 
 def estimate_token_count(text: str) -> int:
@@ -26,17 +37,19 @@ def estimate_token_count(text: str) -> int:
 
 
 class LumoChatService:
+    """Conversation persistence and self-hosted LUMO Pro streaming orchestration."""
+
     def __init__(
         self,
         session: AsyncSession,
         tenant_id: UUID,
         user_id: UUID,
-        orchestrator: AIOrchestrator = ai_orchestrator,
-    ):
+        adapter: LumoBackendInferenceAdapter = lumo_inference_adapter,
+    ) -> None:
         self.session = session
         self.tenant_id = tenant_id
         self.user_id = user_id
-        self.orchestrator = orchestrator
+        self.adapter = adapter
 
         self.conv_repo = ConversationRepository(session, tenant_id)
         self.msg_repo = MessageRepository(session, tenant_id)
@@ -50,11 +63,17 @@ class LumoChatService:
         request_id: Optional[str] = None,
     ) -> AsyncGenerator[Dict[str, object], None]:
         req_id = request_id or f"chat-{uuid.uuid4().hex[:12]}"
+
+        # 1. Validate single official model identifier
+        model_cfg = model_registry.get_model(payload.model_slug or OFFICIAL_MODEL_ID)
+
+        # 2. Input security guardrails
         input_scan = ai_guardrails.validate_input(payload.content, str(self.user_id))
         if not input_scan.allowed:
             yield {
                 "event": "error",
                 "data": {
+                    "status_code": "SECURITY_BLOCKED",
                     "error": input_scan.blocked_reason or "Blocked by LUMO Security Guardrails.",
                     "security_scan": input_scan.model_dump() if hasattr(input_scan, "model_dump") else {},
                     "request_id": req_id,
@@ -64,6 +83,7 @@ class LumoChatService:
 
         sanitized_prompt = input_scan.sanitized_text or payload.content
 
+        # 3. Load or initialize conversation owned by current user
         conv = await self.conv_repo.get_user_conversation(conversation_id, self.user_id)
         if conv is None:
             existing = await self.conv_repo.get_by_id(conversation_id)
@@ -71,7 +91,7 @@ class LumoChatService:
                 id=conversation_id if existing is None else None,
                 user_id=self.user_id,
                 title=self._synthesize_quick_title(sanitized_prompt),
-                model_slug=payload.model_slug or "lumo-pro",
+                model_slug=OFFICIAL_MODEL_ID,
             )
             await self.session.commit()
 
@@ -85,6 +105,7 @@ class LumoChatService:
             else (prior_branch[-1].id if prior_branch else None)
         )
 
+        # 4. Persist user message cleanly in DB (MEMORY layer stays independent of BRAIN status)
         user_msg = await self.msg_repo.create(
             conversation_id=conv.id,
             parent_message_id=effective_parent_id,
@@ -94,42 +115,19 @@ class LumoChatService:
         )
         await self.session.commit()
 
-        history_dicts = [{"role": m.role, "content": m.content} for m in prior_branch]
-        cog_plan = cognitive_pipeline.pre_inference_plan(
-            user_id=str(self.user_id),
-            prompt=sanitized_prompt,
-            context_messages=history_dicts,
-        )
-        try:
-            mem_brain = get_memory_brain()
-            if hasattr(mem_brain, "retrieve_context"):
-                mem_brain.retrieve_context(str(self.user_id), sanitized_prompt)
-        except Exception:
-            pass
-
-        custom_system_prompt: Optional[str] = None
+        # 5. Assemble conversation context & optional project system instructions
+        system_prompt = DEFAULT_SYSTEM_PROMPT
         if conv.project_id:
             project = await self.proj_repo.get_by_id(conv.project_id)
             if project and project.system_prompt:
-                custom_system_prompt = project.system_prompt
+                system_prompt = project.system_prompt.strip()
 
-        history_inputs = [
-            ChatMessageInput(role=m.role, content=m.content)  # type: ignore[arg-type]
-            for m in prior_branch
-        ]
-        active_model = payload.model_slug or conv.model_slug
-
-        inference_req = InferenceGenerateRequest(
-            model_slug=active_model,
-            prompt=sanitized_prompt,
-            chat_history=history_inputs,
-            system_prompt=custom_system_prompt,
-            thinking_level=payload.thinking_level,
-            enable_thinking=payload.enable_thinking,
-            temperature=payload.temperature,
-            max_tokens=payload.max_tokens,
-            stream=True,
-        )
+        messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        for m in prior_branch[-16:]:
+            role = m.role if m.role in {"system", "user", "assistant"} else "user"
+            if m.content and m.content.strip():
+                messages.append({"role": role, "content": m.content})
+        messages.append({"role": "user", "content": sanitized_prompt})
 
         yield {
             "event": "user_message",
@@ -140,58 +138,71 @@ class LumoChatService:
             },
         }
 
+        # 6. Stream strictly from our self-hosted LUMO Pro foundation model
         assistant_chunks: List[str] = []
         latency_ms = 0
-        est_tokens = 1
         prompt_tokens = 0
         completion_tokens = 0
-        reasoning_tokens = 0
-        continuation_count = 0
         finish_reason = "stop"
-        upstream_model = ""
-        resolved_model = active_model
+        model_version = model_cfg.model_version
+        max_tokens = model_cfg.resolve_max_tokens(payload.max_tokens)
 
-        async for packet in self.orchestrator.stream_with_fallback(
-            inference_req, request_id=req_id
-        ):
-            ev_name = packet["event"]
-            if ev_name == "token":
-                assistant_chunks.append(packet["data"]["delta"])  # type: ignore[index]
-                yield packet
-            elif ev_name in ("reasoning", "continuation"):
-                yield packet
-            elif ev_name == "done":
-                metrics_data = packet["data"]  # type: ignore[assignment]
-                latency_ms = int(metrics_data.get("total_latency_ms", 0))  # type: ignore[union-attr]
-                est_tokens = int(metrics_data.get("estimated_tokens", 1))  # type: ignore[union-attr]
-                prompt_tokens = int(metrics_data.get("prompt_tokens", 0))  # type: ignore[union-attr]
-                completion_tokens = int(metrics_data.get("completion_tokens", est_tokens))  # type: ignore[union-attr]
-                reasoning_tokens = int(metrics_data.get("reasoning_tokens", 0))  # type: ignore[union-attr]
-                continuation_count = int(metrics_data.get("continuation_count", 0))  # type: ignore[union-attr]
-                finish_reason = str(metrics_data.get("finish_reason", "stop"))  # type: ignore[union-attr]
-                upstream_model = str(metrics_data.get("upstream_model", ""))  # type: ignore[union-attr]
-                resolved_model = str(metrics_data.get("model_slug", active_model))  # type: ignore[union-attr]
+        try:
+            async for packet in self.adapter.generate_stream(
+                messages=messages,
+                request_id=req_id,
+                max_tokens=max_tokens,
+                temperature=payload.temperature,
+            ):
+                ev_name = packet["event"]
+                if ev_name == "token":
+                    delta = str(packet["data"].get("delta") or "")  # type: ignore[union-attr]
+                    if delta:
+                        assistant_chunks.append(delta)
+                        yield packet
+                elif ev_name == "meta":
+                    yield packet
+                elif ev_name == "done":
+                    d = packet["data"]  # type: ignore[assignment]
+                    latency_ms = int(d.get("total_latency_ms", 0))  # type: ignore[union-attr]
+                    prompt_tokens = int(d.get("prompt_tokens", 0))  # type: ignore[union-attr]
+                    completion_tokens = int(d.get("completion_tokens", 0))  # type: ignore[union-attr]
+                    finish_reason = str(d.get("finish_reason", "stop"))  # type: ignore[union-attr]
+                    model_version = str(d.get("upstream_model", model_version))  # type: ignore[union-attr]
+                    yield packet
+        except LumoInferenceUnavailableError as exc:
+            # Never fabricate or persist an assistant message when LUMO Pro is unavailable/untrained
+            logger.warning(
+                "chat_turn_model_unavailable user_id=%s request_id=%s status_code=%s",
+                self.user_id,
+                req_id,
+                exc.status_code,
+            )
+            yield {
+                "event": "error",
+                "data": {
+                    "status_code": exc.status_code,
+                    "error": exc.message,
+                    "model_id": OFFICIAL_MODEL_ID,
+                    "request_id": req_id,
+                },
+            }
+            return
 
         raw_assistant_reply = "".join(assistant_chunks)
         output_scan = ai_guardrails.validate_output(raw_assistant_reply)
-        verified_reply = output_scan.sanitized_text or raw_assistant_reply
-        cog_verify = cognitive_pipeline.post_inference_verify(
-            prompt=sanitized_prompt,
-            generated_answer=verified_reply,
-            plan_steps=cog_plan.get("plan_steps"),
-        )
-        final_reply = cognitive_pipeline.strip_hidden_chain_of_thought(verified_reply)
-        billed_tokens = max(1, completion_tokens + reasoning_tokens)
+        final_reply = output_scan.sanitized_text or raw_assistant_reply
+        billed_tokens = max(1, completion_tokens or estimate_token_count(final_reply))
 
         usage_tracker.record(
             user_id=str(self.user_id),
-            model_slug=resolved_model,
-            upstream_model=upstream_model,
+            model_slug=OFFICIAL_MODEL_ID,
+            upstream_model=model_version,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            reasoning_tokens=reasoning_tokens,
+            reasoning_tokens=0,
             total_latency_ms=float(latency_ms),
-            continuation_count=continuation_count,
+            continuation_count=0,
             finish_reason=finish_reason,
             request_id=req_id,
         )
@@ -218,22 +229,23 @@ class LumoChatService:
                 "parent_id": str(user_msg.id),
                 "request_id": req_id,
                 "conversation_title": conv.title,
-                "model_slug": resolved_model,
-                "upstream_model": upstream_model,
+                "model_slug": OFFICIAL_MODEL_ID,
+                "upstream_model": model_version,
                 "token_count": billed_tokens,
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
-                "reasoning_tokens": reasoning_tokens,
-                "continuation_count": continuation_count,
+                "reasoning_tokens": 0,
+                "continuation_count": 0,
                 "finish_reason": finish_reason,
                 "latency_ms": latency_ms,
                 "metadata": {
-                    "input_security": {"allowed": input_scan.allowed, "pii_redacted": input_scan.pii_detected},
-                    "output_security": {"allowed": output_scan.allowed, "pii_redacted": output_scan.pii_detected},
-                    "cognitive_verification": {
-                        "verified": cog_verify.verified,
-                        "confidence_score": cog_verify.confidence_score,
-                        "plan_steps": cog_verify.plan_steps,
+                    "input_security": {
+                        "allowed": input_scan.allowed,
+                        "pii_redacted": input_scan.pii_detected,
+                    },
+                    "output_security": {
+                        "allowed": output_scan.allowed,
+                        "pii_redacted": output_scan.pii_detected,
                     },
                 },
             },
@@ -259,7 +271,7 @@ class LumoChatService:
         branch_req = MessageSendRequest(
             content=new_content,
             parent_message_id=orig_msg.parent_message_id,
-            model_slug=model_slug,
+            model_slug=model_slug or OFFICIAL_MODEL_ID,
             thinking_level=thinking_level,  # type: ignore[arg-type]
             temperature=temperature,
             max_tokens=max_tokens,

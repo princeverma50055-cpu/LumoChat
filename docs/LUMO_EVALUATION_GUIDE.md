@@ -1,15 +1,3 @@
-
-* **VALIDATION:** Confirm file exists at `docs/LUMO_INFERENCE_GUIDE.md`.
-* **INTEGRATION:** Part 19 local inference & backend serving documentation.
-
----
-
-### FILE: `docs/LUMO_EVALUATION_GUIDE.md`
-* **ACTION:** ADD
-* **PURPOSE:** Documents the independent held-out evaluation suite, 10 benchmark categories, exact scoring rules and limitations, train/eval leakage checks, checkpoint comparison, and quantitative release gate.
-* **DEPENDENCIES:** `services/lumo-foundation/lumo_foundation/evaluation/*`.
-* **COMPLETE CODE:**
-
 ```markdown
 # LUMO Pro — Independent Evaluation & Model Release Gate Guide
 

@@ -1,13 +1,21 @@
+from __future__ import annotations
+
 import json
+import logging
 import uuid
 from typing import AsyncGenerator, List, Optional
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.client import ai_client, redact_secrets
-from app.ai.orchestrator import ai_orchestrator
+from app.ai.lumo_adapter import (
+    OFFICIAL_MODEL_ID,
+    LumoInferenceUnavailableError,
+    lumo_inference_adapter,
+)
+from app.ai.registry import model_registry
 from app.api.dependencies.auth import get_current_user
 from app.api.dependencies.quota import enforce_monthly_token_quota
 from app.api.dependencies.rate_limit import rate_limit
@@ -36,7 +44,16 @@ from app.schemas.chat import (
 )
 from app.services.chat_service import LumoChatService
 
+logger = logging.getLogger("lumo.api.chat")
+
 router = APIRouter(prefix="/api/v1/chat", tags=["LUMO CHAT"])
+
+
+def _resolve_official_slug_or_400(raw_slug: Optional[str]) -> str:
+    try:
+        return model_registry.get_model(raw_slug or OFFICIAL_MODEL_ID).slug
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post("/workspaces", response_model=WorkspaceOut, status_code=status.HTTP_201_CREATED)
@@ -83,12 +100,13 @@ async def create_conversation(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> ConversationOut:
+    official_slug = _resolve_official_slug_or_400(payload.model_slug)
     repo = ConversationRepository(session, current_user.tenant_id)
     conv = await repo.create(
         user_id=current_user.id,
         project_id=payload.project_id,
         title=payload.title,
-        model_slug=payload.model_slug,
+        model_slug=official_slug,
     )
     await session.commit()
     return ConversationOut.model_validate(conv)
@@ -146,8 +164,12 @@ async def update_conversation(
     if conv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
-    for field, val in payload.model_dump(exclude_unset=True).items():
-        setattr(conv, field, val)
+    updates = payload.model_dump(exclude_unset=True)
+    if "model_slug" in updates and updates["model_slug"] is not None:
+        updates["model_slug"] = _resolve_official_slug_or_400(updates["model_slug"])
+
+    for field_name, val in updates.items():
+        setattr(conv, field_name, val)
 
     await session.commit()
     await session.refresh(conv)
@@ -166,6 +188,9 @@ async def send_message_stream(
     _quota=Depends(enforce_monthly_token_quota),
     session: AsyncSession = Depends(get_db_session),
 ) -> StreamingResponse:
+    if payload.model_slug:
+        _resolve_official_slug_or_400(payload.model_slug)
+
     req_id = (request.headers.get("X-Correlation-ID") or "").strip() or f"chat-{uuid.uuid4().hex[:12]}"
     service = LumoChatService(session, current_user.tenant_id, current_user.id)
 
@@ -173,14 +198,23 @@ async def send_message_stream(
         try:
             async for packet in service.stream_turn(conversation_id, payload, request_id=req_id):
                 if await request.is_disconnected():
-                    ai_orchestrator.cancel_request(req_id)
+                    lumo_inference_adapter.cancel_request(req_id)
                     break
                 yield f"event: {packet['event']}\ndata: {json.dumps(packet['data'])}\n\n"
+        except LumoInferenceUnavailableError as exc:
+            err_payload = {
+                "status_code": exc.status_code,
+                "error": exc.message,
+                "request_id": req_id,
+            }
+            yield f"event: error\ndata: {json.dumps(err_payload)}\n\n"
         except (PermissionError, ValueError) as exc:
-            yield f"event: error\ndata: {json.dumps({'error': str(exc), 'request_id': req_id})}\n\n"
+            yield f"event: error\ndata: {json.dumps({'status_code': 'INVALID_REQUEST', 'error': str(exc), 'request_id': req_id})}\n\n"
         except Exception as exc:
-            safe_msg = redact_secrets(str(exc), [ai_client._get_nvidia_api_key()])
-            yield f"event: error\ndata: {json.dumps({'error': safe_msg, 'request_id': req_id})}\n\n"
+            logger.exception("chat_stream_unexpected_error request_id=%s", req_id)
+            yield (
+                f"event: error\ndata: {json.dumps({'status_code': 'INFERENCE_SERVER_UNAVAILABLE', 'error': f'Internal chat stream error: {type(exc).__name__}', 'request_id': req_id})}\n\n"
+            )
 
     return StreamingResponse(
         sse_generator(),
@@ -206,6 +240,9 @@ async def edit_and_branch_message(
     _quota=Depends(enforce_monthly_token_quota),
     session: AsyncSession = Depends(get_db_session),
 ) -> StreamingResponse:
+    if payload.model_slug:
+        _resolve_official_slug_or_400(payload.model_slug)
+
     req_id = (request.headers.get("X-Correlation-ID") or "").strip() or f"branch-{uuid.uuid4().hex[:12]}"
     service = LumoChatService(session, current_user.tenant_id, current_user.id)
 
@@ -222,14 +259,23 @@ async def edit_and_branch_message(
                 request_id=req_id,
             ):
                 if await request.is_disconnected():
-                    ai_orchestrator.cancel_request(req_id)
+                    lumo_inference_adapter.cancel_request(req_id)
                     break
                 yield f"event: {packet['event']}\ndata: {json.dumps(packet['data'])}\n\n"
+        except LumoInferenceUnavailableError as exc:
+            err_payload = {
+                "status_code": exc.status_code,
+                "error": exc.message,
+                "request_id": req_id,
+            }
+            yield f"event: error\ndata: {json.dumps(err_payload)}\n\n"
         except (PermissionError, ValueError) as exc:
-            yield f"event: error\ndata: {json.dumps({'error': str(exc), 'request_id': req_id})}\n\n"
+            yield f"event: error\ndata: {json.dumps({'status_code': 'INVALID_REQUEST', 'error': str(exc), 'request_id': req_id})}\n\n"
         except Exception as exc:
-            safe_msg = redact_secrets(str(exc), [ai_client._get_nvidia_api_key()])
-            yield f"event: error\ndata: {json.dumps({'error': safe_msg, 'request_id': req_id})}\n\n"
+            logger.exception("chat_branch_unexpected_error request_id=%s", req_id)
+            yield (
+                f"event: error\ndata: {json.dumps({'status_code': 'INFERENCE_SERVER_UNAVAILABLE', 'error': f'Internal branch stream error: {type(exc).__name__}', 'request_id': req_id})}\n\n"
+            )
 
     return StreamingResponse(
         sse_generator(),

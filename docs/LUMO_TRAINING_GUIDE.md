@@ -1,15 +1,3 @@
-
-* **VALIDATION:** Confirm file exists at `docs/LUMO_DATASET_GUIDE.md`.
-* **INTEGRATION:** Part 19 dataset engineering documentation.
-
----
-
-### FILE: `docs/LUMO_TRAINING_GUIDE.md`
-* **ACTION:** ADD
-* **PURPOSE:** Documents the complete CLI workflow for preflight, model initialization, real foundation pretraining, interrupted-run resume, Stage A SFT, and Stage B DPO, with explicit honesty regarding hardware requirements and current training state.
-* **DEPENDENCIES:** `services/lumo-foundation/lumo_foundation/{hardware,training,post_training,scripts}/*`.
-* **COMPLETE CODE:**
-
 ```markdown
 # LUMO Pro — Pretraining & Post-Training Guide
 

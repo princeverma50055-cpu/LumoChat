@@ -1,8 +1,8 @@
 """
-LUMO Self-Hosted Embedding Client (Phase 3 — P1-8)
-- Removes fake SHA-512 deterministic fallback vectors.
-- Fails loudly with EMBEDDING_NOT_CONFIGURED when unconfigured or unreachable.
-- Defaults to multilingual `BAAI/bge-m3` (1024-d) via dedicated TEI / OpenAI-compatible server.
+LUMO Self-Hosted Embedding Client (Part 12 — Memory & Knowledge Isolation)
+- Zero fake SHA-512 fallback vectors.
+- Strictly blocks external third-party AI embedding providers.
+- Fails honestly with EMBEDDING_NOT_CONFIGURED when no self-hosted embedding server is configured.
 """
 from __future__ import annotations
 
@@ -10,18 +10,21 @@ from dataclasses import dataclass
 import logging
 import math
 import os
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 import httpx
 
+from app.ai.registry import FORBIDDEN_EXTERNAL_HOSTS
+
 logger = logging.getLogger("lumo.rag.embedder")
 
-DEFAULT_EMBEDDING_MODEL = os.getenv("LUMO_EMBEDDING_MODEL", "BAAI/bge-m3")
+DEFAULT_EMBEDDING_MODEL = os.getenv("LUMO_EMBEDDING_MODEL", "").strip()
 DEFAULT_EMBEDDING_DIM = int(os.getenv("LUMO_EMBEDDING_DIM", "1024"))
 
 
 class EmbeddingNotConfiguredError(RuntimeError):
-    """Raised when no self-hosted embedding service is configured or reachable."""
+    """Raised when no self-hosted embedding service is configured, permitted, or reachable."""
 
 
 @dataclass
@@ -31,7 +34,27 @@ class EmbeddingBatchResult:
     vectors: List[List[float]]
 
 
+def _is_permitted_self_hosted_embedding_url(url: str) -> bool:
+    if not url:
+        return False
+    try:
+        parsed = urlparse(url.strip())
+        if parsed.scheme.lower() not in {"http", "https"}:
+            return False
+        host = (parsed.hostname or "").lower()
+    except Exception:
+        return False
+    if not host:
+        return False
+    for forbidden in FORBIDDEN_EXTERNAL_HOSTS:
+        if host == forbidden or host.endswith(f".{forbidden}"):
+            return False
+    return True
+
+
 class LocalEmbeddingGenerator:
+    """Self-hosted embedding adapter strictly separate from LUMO Pro foundation weights."""
+
     def __init__(
         self,
         model_name: Optional[str] = None,
@@ -39,14 +62,45 @@ class LocalEmbeddingGenerator:
         dimension: Optional[int] = None,
         timeout: float = 15.0,
     ) -> None:
-        self.model_name = (model_name or os.getenv("LUMO_EMBEDDING_MODEL") or DEFAULT_EMBEDDING_MODEL).strip()
+        self.model_name = (
+            model_name if model_name is not None else os.getenv("LUMO_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
+        ).strip()
         raw_url = base_url if base_url is not None else os.getenv("LUMO_EMBEDDING_URL", "")
         self.base_url = raw_url.strip().rstrip("/")
         self.dimension = dimension or int(os.getenv("LUMO_EMBEDDING_DIM", str(DEFAULT_EMBEDDING_DIM)))
         self.timeout = timeout
 
     def is_configured(self) -> bool:
-        return bool(self.base_url)
+        return bool(self.base_url) and _is_permitted_self_hosted_embedding_url(self.base_url)
+
+    def get_status(self) -> Dict[str, Any]:
+        """Report honest self-hosted embedding readiness (Part 12)."""
+        if not self.base_url:
+            return {
+                "configured": False,
+                "status_code": "EMBEDDING_NOT_CONFIGURED",
+                "model": self.model_name or None,
+                "dimension": self.dimension,
+                "detail": (
+                    "No self-hosted embedding model/service is configured. "
+                    "Set LUMO_EMBEDDING_URL to a self-hosted embedding server to enable vector retrieval."
+                ),
+            }
+        if not _is_permitted_self_hosted_embedding_url(self.base_url):
+            return {
+                "configured": False,
+                "status_code": "EXTERNAL_EMBEDDING_PROVIDER_BLOCKED",
+                "model": self.model_name or None,
+                "dimension": self.dimension,
+                "detail": "External third-party embedding APIs are blocked by LUMO privacy policy.",
+            }
+        return {
+            "configured": True,
+            "status_code": "SELF_HOSTED_EMBEDDING_CONFIGURED",
+            "model": self.model_name or "self-hosted-default",
+            "dimension": self.dimension,
+            "detail": "Self-hosted embedding endpoint configured.",
+        }
 
     def _resolve_endpoint(self) -> str:
         if self.base_url.endswith("/embeddings"):
@@ -57,28 +111,39 @@ class LocalEmbeddingGenerator:
 
     async def embed_batch(self, texts: List[str]) -> EmbeddingBatchResult:
         if not texts:
-            return EmbeddingBatchResult(model=self.model_name, dimension=self.dimension, vectors=[])
+            return EmbeddingBatchResult(
+                model=self.model_name or "unconfigured",
+                dimension=self.dimension,
+                vectors=[],
+            )
 
-        if not self.is_configured():
+        if not self.base_url:
             raise EmbeddingNotConfiguredError(
-                "EMBEDDING_NOT_CONFIGURED — Set LUMO_EMBEDDING_URL to a self-hosted embedding service (e.g. text-embeddings-inference)."
+                "EMBEDDING_NOT_CONFIGURED — Set LUMO_EMBEDDING_URL to a self-hosted embedding service."
+            )
+
+        if not _is_permitted_self_hosted_embedding_url(self.base_url):
+            raise EmbeddingNotConfiguredError(
+                "EXTERNAL_EMBEDDING_PROVIDER_BLOCKED — External AI embedding APIs are forbidden. "
+                "Use a self-hosted embedding server only."
             )
 
         endpoint = self._resolve_endpoint()
+        payload_body: Dict[str, Any] = {"input": texts}
+        if self.model_name:
+            payload_body["model"] = self.model_name
+
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.post(
-                    endpoint,
-                    json={"model": self.model_name, "input": texts},
-                )
+                response = await client.post(endpoint, json=payload_body)
         except Exception as exc:
             raise EmbeddingNotConfiguredError(
-                f"EMBEDDING_SERVICE_UNAVAILABLE — Could not reach {endpoint}: {exc}"
+                f"EMBEDDING_SERVICE_UNAVAILABLE — Could not reach self-hosted endpoint {endpoint}: {exc}"
             ) from exc
 
         if response.status_code != 200:
             raise EmbeddingNotConfiguredError(
-                f"EMBEDDING_SERVICE_ERROR — Embedding server returned HTTP {response.status_code}."
+                f"EMBEDDING_SERVICE_ERROR — Self-hosted embedding server returned HTTP {response.status_code}."
             )
 
         payload = response.json()
@@ -97,7 +162,7 @@ class LocalEmbeddingGenerator:
             vectors.append(self._l2_normalize(vec))
 
         return EmbeddingBatchResult(
-            model=str(payload.get("model") or self.model_name),
+            model=str(payload.get("model") or self.model_name or "self-hosted"),
             dimension=actual_dim or self.dimension,
             vectors=vectors,
         )

@@ -1,0 +1,18 @@
+# Never commit trained model weights, optimizer states, or binary artifacts to Git
+checkpoints/*
+!checkpoints/.gitkeep
+exports/*
+!exports/.gitkeep
+manifests/*
+!manifests/.gitkeep
+reports/*
+!reports/.gitkeep
+runs/*
+initialized/*
+tokenizer/*
+*.safetensors
+*.pt
+*.pth
+*.bin
+*.ckpt
+*.tmp-*

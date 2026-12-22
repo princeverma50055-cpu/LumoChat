@@ -1,15 +1,3 @@
-
-* **VALIDATION:** Confirm file exists at `docs/LUMO_TRAINING_GUIDE.md`.
-* **INTEGRATION:** Part 19 training & post-training operations guide.
-
----
-
-### FILE: `docs/LUMO_CHECKPOINT_GUIDE.md`
-* **ACTION:** ADD
-* **PURPOSE:** Documents atomic tensor checkpointing (`safetensors` + `weights_only=True` training state + JSON RNG), SHA-256 verification, retention policy, interrupted-run recovery, inference-only export, and safe-loading security rules.
-* **DEPENDENCIES:** `services/lumo-foundation/lumo_foundation/checkpointing/*`.
-* **COMPLETE CODE:**
-
 ```markdown
 # LUMO Pro — Tensor Checkpointing & Safe Loading Guide
 

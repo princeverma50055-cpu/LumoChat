@@ -1,0 +1,177 @@
+name: LUMO Pro Line-by-Line Deep Audit & Bundle
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  deep-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Audit & Test Dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install torch --index-url [https://download.pytorch.org/whl/cpu](https://download.pytorch.org/whl/cpu)
+          pip install safetensors tokenizers PyYAML tqdm numpy pytest pytest-asyncio ruff pydantic pydantic-settings httpx
+          pip install --no-deps -e services/lumo-foundation || true
+
+      - name: Run Line-by-Line Static, Copy-Paste & Runtime Checks
+        id: audit
+        run: |
+          mkdir -p audit_output
+          python3 - << 'EOF' | tee audit_output/DEEP_AUDIT_REPORT.txt
+          import ast, os, py_compile, subprocess, sys
+          from pathlib import Path
+
+          root = Path(".")
+          targets = []
+          foundation = root / "services" / "lumo-foundation"
+          if foundation.is_dir():
+              targets.extend(sorted(foundation.rglob("*.py")))
+          for rel in [
+              "scripts/audit_repo.py",
+              "scripts/verify_lumo_e2e.py",
+              "backend/app/core/config.py",
+              "backend/app/ai/lumo_adapter.py",
+              "backend/app/ai/registry.py",
+              "backend/app/ai/model_fallback_router.py",
+              "backend/app/api/routers/ai.py",
+              "backend/app/api/routers/chat.py",
+              "backend/app/services/chat_service.py",
+              "backend/app/rag/embedder.py",
+              "backend/tests/test_lumo_pro_backend_integration.py",
+              "apps/web/src/app/api/lumo/route.ts",
+          ]:
+              p = root / rel
+              if p.is_file():
+                  targets.append(p)
+              else:
+                  print(f"[MISSING FILE] {rel}")
+
+          print(f"\n=== 1. COPY-PASTE & SYNTAX CHECK ({len(targets)} files) ===")
+          bad_markers = ("```", "### FILE:", "* **ACTION:**", "* **PURPOSE:**")
+          syntax_failures = 0
+
+          for f in targets:
+              text = f.read_text(encoding="utf-8", errors="replace")
+              for idx, line in enumerate(text.splitlines(), start=1):
+                  stripped = line.strip()
+                  if any(stripped.startswith(m) for m in bad_markers):
+                      print(f"[COPY-PASTE MARKER] {f}:{idx}: {stripped[:80]}")
+              if f.suffix == ".py":
+                  try:
+                      ast.parse(text, filename=str(f))
+                      py_compile.compile(str(f), doraise=True)
+                  except SyntaxError as e:
+                      syntax_failures += 1
+                      print(f"[SYNTAX ERROR] {f}:{e.lineno}:{e.offset}: {e.msg} -> {e.text}")
+                  except Exception as e:
+                      syntax_failures += 1
+                      print(f"[COMPILE ERROR] {f}: {e}")
+
+          if syntax_failures == 0:
+              print("ALL PYTHON FILES PASSED AST + SYNTAX CHECK!")
+
+          print("\n=== 2. RUFF LINE-BY-LINE IMPORT & UNDEFINED NAME CHECK ===")
+          ruff_cmd = [
+              "ruff", "check", "--select", "E9,F63,F7,F82,F81,F401",
+              "services/lumo-foundation", "scripts/audit_repo.py", "scripts/verify_lumo_e2e.py",
+              "backend/app/ai/lumo_adapter.py", "backend/app/ai/registry.py",
+              "backend/app/ai/model_fallback_router.py", "backend/app/api/routers/ai.py",
+              "backend/app/api/routers/chat.py", "backend/app/services/chat_service.py",
+              "backend/app/rag/embedder.py", "backend/app/core/config.py",
+          ]
+          r = subprocess.run(ruff_cmd, capture_output=True, text=True)
+          print(r.stdout or "Ruff: 0 issues found.")
+          if r.stderr:
+              print(r.stderr)
+
+          print("\n=== 3. REPO AUDIT (SECRETS & EXTERNAL PROVIDERS) ===")
+          if Path("scripts/audit_repo.py").is_file():
+              a = subprocess.run([sys.executable, "scripts/audit_repo.py"], capture_output=True, text=True)
+              print(a.stdout)
+              if a.stderr:
+                  print(a.stderr)
+
+          print("\n=== 4. FULL PYTEST & LIVE E2E VERIFICATION ===")
+          env = dict(os.environ)
+          env["PYTHONPATH"] = f"{(root / 'backend').resolve()}:{(root / 'services/lumo-foundation').resolve()}"
+          if Path("scripts/verify_lumo_e2e.py").is_file():
+              v = subprocess.run(
+                  [sys.executable, "scripts/verify_lumo_e2e.py", "--skip-ruff", "--skip-web-typecheck"],
+                  env=env, capture_output=True, text=True
+              )
+              print(v.stdout)
+              if v.stderr:
+                  print(v.stderr)
+          EOF
+
+      - name: Pack Line-Numbered Code Bundles for AI Review
+        if: always()
+        run: |
+          python3 - << 'EOF'
+          from pathlib import Path
+
+          out = Path("audit_output")
+          out.mkdir(exist_ok=True)
+
+          groups = {
+              "bundle_1_model_tokenizer_data.txt": [
+                  "services/lumo-foundation/lumo_foundation/model",
+                  "services/lumo-foundation/lumo_foundation/tokenizer",
+                  "services/lumo-foundation/lumo_foundation/data",
+              ],
+              "bundle_2_train_ckpt_post_eval.txt": [
+                  "services/lumo-foundation/lumo_foundation/hardware",
+                  "services/lumo-foundation/lumo_foundation/training",
+                  "services/lumo-foundation/lumo_foundation/checkpointing",
+                  "services/lumo-foundation/lumo_foundation/post_training",
+                  "services/lumo-foundation/lumo_foundation/evaluation",
+              ],
+              "bundle_3_inf_utils_scripts_backend.txt": [
+                  "services/lumo-foundation/lumo_foundation/inference",
+                  "services/lumo-foundation/lumo_foundation/utils",
+                  "services/lumo-foundation/lumo_foundation/scripts",
+                  "scripts/audit_repo.py",
+                  "scripts/verify_lumo_e2e.py",
+                  "backend/app/core/config.py",
+                  "backend/app/ai/lumo_adapter.py",
+                  "backend/app/ai/registry.py",
+                  "backend/app/ai/model_fallback_router.py",
+                  "backend/app/api/routers/ai.py",
+                  "backend/app/api/routers/chat.py",
+                  "backend/app/services/chat_service.py",
+                  "backend/app/rag/embedder.py",
+                  "apps/web/src/app/api/lumo/route.ts",
+              ],
+          }
+
+          for bundle_name, entries in groups.items():
+              lines_out = []
+              for entry in entries:
+                  p = Path(entry)
+                  files = sorted(p.rglob("*.py")) if p.is_dir() else ([p] if p.is_file() else [])
+                  for f in files:
+                      lines_out.append(f"\n{'='*70}\nFILE: {f.as_posix()}\n{'='*70}")
+                      for ln, content in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                          lines_out.append(f"{ln:4d} | {content}")
+              (out / bundle_name).write_text("\n".join(lines_out) + "\n", encoding="utf-8")
+              print(f"Wrote {bundle_name} ({(out / bundle_name).stat().st_size} bytes)")
+          EOF
+
+      - name: Upload Audit Report & Code Bundles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumo-deep-audit-and-bundles
+          path: audit_output/
+          retention-days: 7

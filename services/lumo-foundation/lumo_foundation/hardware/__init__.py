@@ -5,6 +5,7 @@ from __future__ import annotations
 from lumo_foundation.hardware.detect import (
     GPUDeviceInfo,
     HardwareProfile,
+    PrecisionChoice,
     PreflightReport,
     detect_hardware,
     evaluate_training_preflight,
@@ -12,6 +13,7 @@ from lumo_foundation.hardware.detect import (
 )
 
 __all__ = [
+    "PrecisionChoice",
     "GPUDeviceInfo",
     "HardwareProfile",
     "PreflightReport",

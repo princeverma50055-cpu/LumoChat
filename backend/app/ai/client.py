@@ -1,5 +1,9 @@
 """
-LUMO Unified Inference Engine Client (Phase 1 — NVIDIA Nemotron 3 Ultra + Self-Hosted)
+LUMO First-Party Self-Hosted Inference Client (LUMO Pro Foundation Adapter).
+
+Routes inference strictly to our local `lumo_inference_adapter` (`lumo-pro`) or an
+explicitly validated self-hosted local runtime. All external third-party AI provider
+hosts are permanently blocked.
 """
 from __future__ import annotations
 
@@ -16,17 +20,23 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from pathlib import Path
 from typing import Any, AsyncGenerator, Callable, Dict, Iterator, List, Optional
 
 import httpx
 
-from app.ai.registry import AIModelConfig, NVIDIA_DEFAULT_BASE_URL, NVIDIA_DEFAULT_MODEL_ID
+from app.ai.lumo_adapter import (
+    OFFICIAL_MODEL_ID,
+    LumoInferenceUnavailableError,
+    lumo_inference_adapter,
+)
+from app.ai.registry import (
+    AIModelConfig,
+    FORBIDDEN_EXTERNAL_HOSTS as REGISTRY_FORBIDDEN_HOSTS,
+)
 
 try:
     from app.core.contracts import (
-        APPROVED_NVIDIA_HOSTS,
-        FORBIDDEN_EXTERNAL_HOSTS,
+        FORBIDDEN_EXTERNAL_HOSTS as CONTRACT_FORBIDDEN_HOSTS,
         InferenceBackendType,
         InferenceRequestContract,
         InferenceResponseContract,
@@ -35,8 +45,7 @@ try:
     )
 except ImportError:
     from backend.app.core.contracts import (  # type: ignore
-        APPROVED_NVIDIA_HOSTS,
-        FORBIDDEN_EXTERNAL_HOSTS,
+        FORBIDDEN_EXTERNAL_HOSTS as CONTRACT_FORBIDDEN_HOSTS,
         InferenceBackendType,
         InferenceRequestContract,
         InferenceResponseContract,
@@ -45,13 +54,23 @@ except ImportError:
     )
 
 logger = logging.getLogger("lumo.ai.client")
-_NVAPI_KEY_RE = re.compile(r"nvapi-[A-Za-z0-9_\-]{8,}")
+
+ALL_FORBIDDEN_EXTERNAL_HOSTS = frozenset(REGISTRY_FORBIDDEN_HOSTS) | frozenset(
+    CONTRACT_FORBIDDEN_HOSTS
+)
+
+_SECRET_TOKEN_RE = re.compile(
+    r"(?:Bearer\s+[A-Za-z0-9._~+/=-]{12,}|"
+    r"\b(?:sk-(?:proj-|or-v1-)?[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9]{16,}|"
+    r"AIza[0-9A-Za-z_-]{25,}|nvapi-[A-Za-z0-9_-]{8,}|cfut_[A-Za-z0-9_-]{16,})\b)",
+    re.I,
+)
 _STREAM_HTTP_TIMEOUT = httpx.Timeout(connect=15.0, read=55.0, write=30.0, pool=15.0)
 
 
 def redact_secrets(text: str, extra_secrets: Optional[List[str]] = None) -> str:
-    """Scrubs NVIDIA API keys and Bearer tokens from error strings and logs."""
-    cleaned = _NVAPI_KEY_RE.sub("nvapi-***REDACTED***", str(text or ""))
+    """Scrubs API keys and Bearer tokens from error strings and logs."""
+    cleaned = _SECRET_TOKEN_RE.sub("***REDACTED***", str(text or ""))
     for secret in extra_secrets or []:
         s = (secret or "").strip()
         if len(s) >= 6:
@@ -67,7 +86,7 @@ class InferenceConfigurationError(RuntimeError):
 
 
 class HardwareDetector:
-    """Detects actual CPU, RAM, and GPU/VRAM availability on the host machine."""
+    """Detects actual CPU and GPU/VRAM availability on the host machine."""
 
     @staticmethod
     def detect() -> Dict[str, Any]:
@@ -111,45 +130,34 @@ class HardwareDetector:
             "gpu_available": gpu_available,
             "gpu_count": len(gpu_devices),
             "gpus": gpu_devices,
-            "recommended_backend": (
-                "nvidia_nim"
-                if os.getenv("NVIDIA_API_KEY", "").strip()
-                else ("vllm" if gpu_available else "llama.cpp")
-            ),
+            "recommended_backend": "local_lumo_foundation",
         }
 
 
 class SelfHostedInferenceClient:
-    """Shared production client supporting NVIDIA NIM (Nemotron 3 Ultra 550B) & self-hosted runtimes."""
+    """First-party LUMO Pro inference client (external third-party AI providers blocked)."""
 
     def __init__(
         self,
         backend_type: Optional[str] = None,
         endpoint_url: Optional[str] = None,
         model_weights_path: Optional[str] = None,
-        timeout_seconds: float = 180.0,
+        timeout_seconds: float = 60.0,
         max_queue_size: int = 64,
-        max_retries: int = 2,
+        max_retries: int = 1,
     ) -> None:
         self.backend_type_raw = (
-            backend_type or os.getenv("LUMO_INFERENCE_BACKEND", "").strip().lower()
+            backend_type
+            or os.getenv("LUMO_INFERENCE_BACKEND", "local_lumo_foundation").strip().lower()
         )
         self.endpoint_url = (
-            endpoint_url
-            or os.getenv("LUMO_LLAMA_CPP_URL", "").strip()
-            or os.getenv("LUMO_VLLM_URL", "").strip()
-            or os.getenv("LUMO_OLLAMA_URL", "").strip()
-            or os.getenv("LUMO_INFERENCE_URL", "").strip()
-            or os.getenv("LUMO_INFERENCE_BASE_URL", "").strip()
+            endpoint_url or os.getenv("LUMO_INFERENCE_BASE_URL", "").strip()
         )
         self.model_weights_path = (
-            model_weights_path or os.getenv("LUMO_MODEL_WEIGHTS_PATH", "").strip()
+            model_weights_path or os.getenv("LUMO_PRO_CHECKPOINT_PATH", "").strip()
         )
         self.timeout_seconds = float(
-            os.getenv(
-                "NVIDIA_REQUEST_TIMEOUT_SECONDS",
-                os.getenv("LUMO_INFERENCE_TIMEOUT", str(timeout_seconds)),
-            )
+            os.getenv("LUMO_PRO_REQUEST_TIMEOUT_SECONDS", str(timeout_seconds))
         )
         self.max_queue_size = max_queue_size
         self.max_retries = max(0, max_retries)
@@ -157,7 +165,6 @@ class SelfHostedInferenceClient:
         self._lock = threading.Lock()
         self._active_requests: int = 0
         self._cancelled_requests: set[str] = set()
-        self._llama_cpp_instance: Any = None
         self._test_transport: Optional[
             Callable[[InferenceRequestContract], InferenceResponseContract]
         ] = None
@@ -171,35 +178,17 @@ class SelfHostedInferenceClient:
         if self.endpoint_url:
             self._validate_endpoint_url(self.endpoint_url)
 
-    def _get_nvidia_api_key(self) -> str:
-        return os.getenv("NVIDIA_API_KEY", "").strip()
-
-    def _get_nvidia_base_url(self) -> str:
-        url = (
-            os.getenv("NVIDIA_API_BASE_URL", NVIDIA_DEFAULT_BASE_URL).strip()
-            or NVIDIA_DEFAULT_BASE_URL
-        )
-        self._validate_endpoint_url(url)
-        return url.rstrip("/")
-
-    def _get_nvidia_model_id(self) -> str:
-        return (
-            os.getenv("NVIDIA_MODEL_ID", NVIDIA_DEFAULT_MODEL_ID).strip()
-            or NVIDIA_DEFAULT_MODEL_ID
-        )
-
-    def _nvidia_enabled(self) -> bool:
-        return bool(self._get_nvidia_api_key())
-
     @staticmethod
     def _validate_endpoint_url(url: str) -> None:
-        parsed = urllib.parse.urlparse(url)
+        parsed = urllib.parse.urlparse(url.strip())
+        if parsed.scheme.lower() not in ("http", "https"):
+            raise PermissionError(
+                f"SECURITY VIOLATION: Disallowed URL scheme '{parsed.scheme}'."
+            )
         host = (parsed.hostname or "").lower()
         if not host:
             raise ValueError(f"Invalid inference endpoint URL: {url}")
-        if host in APPROVED_NVIDIA_HOSTS:
-            return
-        for forbidden in FORBIDDEN_EXTERNAL_HOSTS:
+        for forbidden in ALL_FORBIDDEN_EXTERNAL_HOSTS:
             if host == forbidden or host.endswith(f".{forbidden}"):
                 raise PermissionError(
                     f"SECURITY VIOLATION: External hosted AI provider '{host}' is blocked in LUMO."
@@ -210,10 +199,6 @@ class SelfHostedInferenceClient:
         SelfHostedInferenceClient._validate_endpoint_url(url)
 
     def _resolve_chat_completions_url(self, backend: InferenceBackendType) -> str:
-        if backend == InferenceBackendType.NVIDIA_NIM:
-            base = self._get_nvidia_base_url()
-            return base if base.endswith("/chat/completions") else f"{base}/chat/completions"
-
         base = self.endpoint_url.rstrip("/")
         if backend == InferenceBackendType.OLLAMA_LOCAL and not base.endswith("/v1"):
             return f"{base}/v1/chat/completions"
@@ -223,43 +208,35 @@ class SelfHostedInferenceClient:
             return f"{base}/chat/completions"
         return f"{base}/v1/chat/completions"
 
+    def _local_foundation_ready(self) -> bool:
+        st = lumo_inference_adapter.get_model_status()
+        return bool(st.get("available"))
+
     def resolve_backend_type(self) -> InferenceBackendType:
+        local_enum = getattr(
+            InferenceBackendType,
+            "LOCAL_LUMO_FOUNDATION",
+            InferenceBackendType.LLAMA_CPP,
+        )
         if self._test_transport is not None:
-            return (
-                InferenceBackendType.NVIDIA_NIM
-                if self._nvidia_enabled()
-                else InferenceBackendType.LLAMA_CPP
-            )
-        # Prefer NVIDIA NIM automatically whenever NVIDIA_API_KEY is set and no custom endpoint URL overrides it
-        if self._nvidia_enabled() and (
-            self.backend_type_raw in ("", "unconfigured", "auto", "nvidia", "nvidia_nim")
-            or not self.endpoint_url
-        ):
-            return InferenceBackendType.NVIDIA_NIM
-        if not self.endpoint_url and not self.model_weights_path:
-            return InferenceBackendType.UNCONFIGURED
-        if self.backend_type_raw in ("nvidia", "nvidia_nim"):
-            return InferenceBackendType.NVIDIA_NIM
-        if self.backend_type_raw == "vllm":
-            return InferenceBackendType.VLLM
-        if self.backend_type_raw == "ollama":
-            return InferenceBackendType.OLLAMA_LOCAL
-        if self.endpoint_url and "11434" in self.endpoint_url:
-            return InferenceBackendType.OLLAMA_LOCAL
-        if self.endpoint_url and "integrate.api.nvidia.com" in self.endpoint_url:
-            return InferenceBackendType.NVIDIA_NIM
-        return InferenceBackendType.LLAMA_CPP
+            return local_enum
+        if self._local_foundation_ready():
+            return local_enum
+        if self.endpoint_url:
+            if self.backend_type_raw == "vllm":
+                return InferenceBackendType.VLLM
+            if self.backend_type_raw == "ollama" or "11434" in self.endpoint_url:
+                return InferenceBackendType.OLLAMA_LOCAL
+            return InferenceBackendType.LLAMA_CPP
+        return InferenceBackendType.UNCONFIGURED
 
     def is_configured(self) -> bool:
         if self._test_transport is not None:
             return True
-        if self._nvidia_enabled():
-            self._get_nvidia_base_url()
+        if self._local_foundation_ready():
             return True
         if self.endpoint_url:
             self._validate_endpoint_url(self.endpoint_url)
-            return True
-        if self.model_weights_path and Path(self.model_weights_path).is_file():
             return True
         return False
 
@@ -268,6 +245,7 @@ class SelfHostedInferenceClient:
             if len(self._cancelled_requests) > 1000:
                 self._cancelled_requests.clear()
             self._cancelled_requests.add(request_id)
+        lumo_inference_adapter.cancel_request(request_id)
         return True
 
     def is_cancelled(self, request_id: str) -> bool:
@@ -317,17 +295,7 @@ class SelfHostedInferenceClient:
         hw = HardwareDetector.detect()
         backend = self.resolve_backend_type()
         metrics = self.get_metrics()
-
-        if not self.is_configured():
-            return {
-                "status": LumoErrorCode.MODEL_NOT_CONFIGURED.value,
-                "healthy": False,
-                "backend": backend.value,
-                "queue_depth": self.queue_depth(),
-                "metrics": metrics,
-                "hardware": hw,
-                "detail": "Set NVIDIA_API_KEY in backend environment variables (or configure a self-hosted endpoint).",
-            }
+        local_status = lumo_inference_adapter.get_model_status()
 
         if self._test_transport is not None:
             return {
@@ -339,102 +307,86 @@ class SelfHostedInferenceClient:
                 "hardware": hw,
             }
 
-        if backend == InferenceBackendType.NVIDIA_NIM:
+        if local_status.get("available"):
             return {
                 "status": "HEALTHY",
                 "healthy": True,
-                "backend": InferenceBackendType.NVIDIA_NIM.value,
-                "endpoint": self._get_nvidia_base_url(),
-                "upstream_model": self._get_nvidia_model_id(),
-                "nvidia_configured": True,
+                "backend": "local_lumo_foundation",
+                "model_id": OFFICIAL_MODEL_ID,
+                "checkpoint_step": local_status.get("checkpoint_step"),
+                "device": local_status.get("device"),
                 "queue_depth": self.queue_depth(),
                 "metrics": metrics,
                 "hardware": hw,
             }
 
-        if (
-            self.model_weights_path
-            and Path(self.model_weights_path).is_file()
-            and not self.endpoint_url
-        ):
+        if self.endpoint_url:
+            base = self.endpoint_url.rstrip("/")
+            for path in ("/health", "/v1/models", "/api/tags"):
+                try:
+                    req = urllib.request.Request(f"{base}{path}", method="GET")
+                    with urllib.request.urlopen(req, timeout=3.0) as resp:
+                        if 200 <= resp.status < 300:
+                            return {
+                                "status": "HEALTHY",
+                                "healthy": True,
+                                "backend": backend.value,
+                                "endpoint": self.endpoint_url,
+                                "queue_depth": self.queue_depth(),
+                                "metrics": metrics,
+                                "hardware": hw,
+                            }
+                except Exception:
+                    continue
             return {
-                "status": "HEALTHY",
-                "healthy": True,
-                "backend": InferenceBackendType.LLAMA_CPP.value,
-                "weights_path": self.model_weights_path,
+                "status": LumoErrorCode.AI_SERVICE_UNAVAILABLE.value,
+                "healthy": False,
+                "backend": backend.value,
+                "endpoint": self.endpoint_url,
                 "queue_depth": self.queue_depth(),
                 "metrics": metrics,
                 "hardware": hw,
+                "detail": f"Configured self-hosted server at {self.endpoint_url} is unreachable.",
             }
-
-        health_paths = ["/health", "/v1/models", "/api/tags"]
-        base = self.endpoint_url.rstrip("/")
-        for path in health_paths:
-            try:
-                req = urllib.request.Request(f"{base}{path}", method="GET")
-                with urllib.request.urlopen(req, timeout=3.0) as resp:
-                    if 200 <= resp.status < 300:
-                        return {
-                            "status": "HEALTHY",
-                            "healthy": True,
-                            "backend": backend.value,
-                            "endpoint": self.endpoint_url,
-                            "queue_depth": self.queue_depth(),
-                            "metrics": metrics,
-                            "hardware": hw,
-                        }
-            except Exception:
-                continue
 
         return {
-            "status": LumoErrorCode.AI_SERVICE_UNAVAILABLE.value,
+            "status": str(
+                local_status.get("status_code") or LumoErrorCode.MODEL_NOT_CONFIGURED.value
+            ),
             "healthy": False,
-            "backend": backend.value,
-            "endpoint": self.endpoint_url,
+            "backend": "local_lumo_foundation",
+            "model_id": OFFICIAL_MODEL_ID,
             "queue_depth": self.queue_depth(),
             "metrics": metrics,
             "hardware": hw,
-            "detail": f"Configured inference server at {self.endpoint_url} is unreachable.",
+            "detail": str(
+                local_status.get("detail")
+                or "Train LUMO Pro and set LUMO_PRO_CHECKPOINT_PATH to a verified local checkpoint."
+            ),
         }
 
-    def _build_request_headers(self, backend: InferenceBackendType, stream: bool) -> Dict[str, str]:
+    def _build_request_headers(self, stream: bool) -> Dict[str, str]:
         headers: Dict[str, str] = {
             "Content-Type": "application/json",
             "Accept": "text/event-stream" if stream else "application/json",
         }
-        if backend == InferenceBackendType.NVIDIA_NIM:
-            key = self._get_nvidia_api_key()
-            if not key:
-                raise InferenceConfigurationError(
-                    LumoErrorCode.MODEL_NOT_CONFIGURED,
-                    "NVIDIA_API_KEY is not configured in backend environment variables.",
-                )
-            headers["Authorization"] = f"Bearer {key}"
-        else:
-            api_key = os.getenv("LUMO_INFERENCE_API_KEY", "").strip()
-            if api_key:
-                headers["Authorization"] = f"Bearer {api_key}"
+        api_key = os.getenv("LUMO_INFERENCE_API_KEY", "").strip()
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         return headers
 
     def _build_chat_payload(
         self,
-        backend: InferenceBackendType,
         model_id: str,
         messages: List[Dict[str, str]],
         max_tokens: Optional[int],
         temperature: float,
         top_p: float,
         stream: bool,
-        enable_thinking: bool = True,
         stop_sequences: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        resolved_model = (
-            self._get_nvidia_model_id()
-            if backend == InferenceBackendType.NVIDIA_NIM
-            else model_id
-        )
         payload: Dict[str, Any] = {
-            "model": resolved_model,
+            "model": model_id or OFFICIAL_MODEL_ID,
             "messages": messages,
             "temperature": temperature,
             "top_p": top_p,
@@ -444,9 +396,39 @@ class SelfHostedInferenceClient:
             payload["max_tokens"] = int(max_tokens)
         if stop_sequences:
             payload["stop"] = stop_sequences
-        if backend == InferenceBackendType.NVIDIA_NIM:
-            payload["chat_template_kwargs"] = {"enable_thinking": bool(enable_thinking)}
         return payload
+
+    def _call_local_lumo_sync(
+        self,
+        request: InferenceRequestContract,
+        backend: InferenceBackendType,
+    ) -> InferenceResponseContract:
+        engine = lumo_inference_adapter.ensure_ready_or_raise()
+        gen_cfg = lumo_inference_adapter._build_gen_config(
+            max_tokens=request.max_tokens,
+            temperature=request.temperature,
+            top_p=request.top_p,
+            stop_sequences=request.stop_sequences,
+            timeout_sec=request.timeout_seconds or self.timeout_seconds,
+        )
+        res = engine.generate(
+            prompt=None,
+            messages=request.messages,
+            generation_config=gen_cfg,
+        )
+        return InferenceResponseContract(
+            request_id=request.request_id,
+            model_id=OFFICIAL_MODEL_ID,
+            backend=backend,
+            content=res.text,
+            prompt_tokens=res.prompt_tokens,
+            completion_tokens=res.completion_tokens,
+            total_tokens=res.total_tokens,
+            ttft_ms=res.ttft_ms,
+            latency_ms=res.total_latency_ms,
+            tokens_per_second=res.tokens_per_sec,
+            finish_reason=res.finish_reason,
+        )
 
     def generate_contract(
         self, request: InferenceRequestContract
@@ -454,15 +436,16 @@ class SelfHostedInferenceClient:
         backend = self.resolve_backend_type()
 
         if not self.is_configured():
+            st = lumo_inference_adapter.get_model_status()
             return InferenceResponseContract(
                 request_id=request.request_id,
-                model_id=request.model_id,
+                model_id=request.model_id or OFFICIAL_MODEL_ID,
                 backend=InferenceBackendType.UNCONFIGURED,
                 content=LumoErrorCode.MODEL_NOT_CONFIGURED.value,
                 finish_reason="error",
                 error=ServiceErrorResult(
                     error_code=LumoErrorCode.MODEL_NOT_CONFIGURED,
-                    message=LumoErrorCode.MODEL_NOT_CONFIGURED.value,
+                    message=str(st.get("detail") or LumoErrorCode.MODEL_NOT_CONFIGURED.value),
                     retryable=False,
                 ),
             )
@@ -471,7 +454,7 @@ class SelfHostedInferenceClient:
             self._clear_cancelled(request.request_id)
             return InferenceResponseContract(
                 request_id=request.request_id,
-                model_id=request.model_id,
+                model_id=request.model_id or OFFICIAL_MODEL_ID,
                 backend=backend,
                 content="",
                 finish_reason="cancelled",
@@ -481,7 +464,7 @@ class SelfHostedInferenceClient:
             if self._active_requests >= self.max_queue_size:
                 return InferenceResponseContract(
                     request_id=request.request_id,
-                    model_id=request.model_id,
+                    model_id=request.model_id or OFFICIAL_MODEL_ID,
                     backend=backend,
                     content=LumoErrorCode.AI_SERVICE_UNAVAILABLE.value,
                     finish_reason="error",
@@ -504,19 +487,19 @@ class SelfHostedInferenceClient:
                     self._record_failure()
                 return resp
 
-            if backend == InferenceBackendType.NVIDIA_NIM or self.endpoint_url:
-                resp = self._call_http_inference_with_retry(request, backend, start_ts)
+            if self._local_foundation_ready():
+                resp = self._call_local_lumo_sync(request, backend)
                 self._record_success(resp.latency_ms, resp.tokens_per_second)
                 return resp
 
-            if self.model_weights_path:
-                resp = self._call_local_llama_cpp_weights(request, start_ts)
+            if self.endpoint_url:
+                resp = self._call_http_inference_with_retry(request, backend, start_ts)
                 self._record_success(resp.latency_ms, resp.tokens_per_second)
                 return resp
 
             return InferenceResponseContract(
                 request_id=request.request_id,
-                model_id=request.model_id,
+                model_id=request.model_id or OFFICIAL_MODEL_ID,
                 backend=InferenceBackendType.UNCONFIGURED,
                 content=LumoErrorCode.MODEL_NOT_CONFIGURED.value,
                 finish_reason="error",
@@ -531,11 +514,11 @@ class SelfHostedInferenceClient:
         except Exception as exc:
             self._record_failure()
             latency_ms = (time.perf_counter() - start_ts) * 1000.0
-            safe_reason = redact_secrets(str(exc), [self._get_nvidia_api_key()])
+            safe_reason = redact_secrets(str(exc))
             logger.error("Inference error (%s): %s", backend.value, safe_reason)
             return InferenceResponseContract(
                 request_id=request.request_id,
-                model_id=request.model_id,
+                model_id=request.model_id or OFFICIAL_MODEL_ID,
                 backend=backend,
                 content=LumoErrorCode.AI_SERVICE_UNAVAILABLE.value,
                 latency_ms=round(latency_ms, 2),
@@ -563,7 +546,7 @@ class SelfHostedInferenceClient:
             if self.is_cancelled(request.request_id):
                 return InferenceResponseContract(
                     request_id=request.request_id,
-                    model_id=request.model_id,
+                    model_id=request.model_id or OFFICIAL_MODEL_ID,
                     backend=backend,
                     content="",
                     finish_reason="cancelled",
@@ -588,17 +571,16 @@ class SelfHostedInferenceClient:
         backend: InferenceBackendType,
         start_ts: float,
     ) -> InferenceResponseContract:
+        self._validate_endpoint_url(self.endpoint_url)
         url = self._resolve_chat_completions_url(backend)
-        headers = self._build_request_headers(backend, stream=False)
+        headers = self._build_request_headers(stream=False)
         payload = self._build_chat_payload(
-            backend=backend,
             model_id=request.model_id,
             messages=request.messages,
             max_tokens=request.max_tokens,
             temperature=request.temperature,
             top_p=request.top_p,
             stream=False,
-            enable_thinking=request.enable_thinking,
             stop_sequences=request.stop_sequences,
         )
 
@@ -612,11 +594,10 @@ class SelfHostedInferenceClient:
         latency_ms = (time.perf_counter() - start_ts) * 1000.0
         choices = parsed.get("choices") or []
         if not choices:
-            raise RuntimeError("Empty choices returned from inference provider")
+            raise RuntimeError("Empty choices returned from self-hosted inference server")
 
         message_obj = choices[0].get("message") or {}
         content = message_obj.get("content") or choices[0].get("text") or ""
-        reasoning_content = message_obj.get("reasoning_content") or ""
         finish_reason = choices[0].get("finish_reason") or "stop"
 
         usage = parsed.get("usage") or {}
@@ -631,10 +612,9 @@ class SelfHostedInferenceClient:
 
         return InferenceResponseContract(
             request_id=request.request_id,
-            model_id=request.model_id,
+            model_id=request.model_id or OFFICIAL_MODEL_ID,
             backend=backend,
             content=content,
-            reasoning_content=reasoning_content,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
@@ -642,59 +622,6 @@ class SelfHostedInferenceClient:
             latency_ms=round(latency_ms, 2),
             tokens_per_second=round(tps, 2),
             finish_reason=finish_reason,
-        )
-
-    def _get_or_load_llama_cpp(self) -> Any:
-        if not Path(self.model_weights_path).is_file():
-            raise InferenceConfigurationError(
-                LumoErrorCode.MODEL_NOT_CONFIGURED,
-                f"Configured GGUF model file does not exist: {self.model_weights_path}",
-            )
-        try:
-            from llama_cpp import Llama  # type: ignore
-        except ImportError as exc:
-            raise RuntimeError(f"llama-cpp-python runtime is not installed: {exc}") from exc
-
-        if self._llama_cpp_instance is None:
-            self._llama_cpp_instance = Llama(
-                model_path=self.model_weights_path,
-                n_ctx=int(os.getenv("LUMO_CONTEXT_WINDOW", "8192")),
-                n_gpu_layers=int(os.getenv("LUMO_GPU_LAYERS", "-1")),
-                verbose=False,
-            )
-        return self._llama_cpp_instance
-
-    def _call_local_llama_cpp_weights(
-        self,
-        request: InferenceRequestContract,
-        start_ts: float,
-    ) -> InferenceResponseContract:
-        llm = self._get_or_load_llama_cpp()
-        result = llm.create_chat_completion(
-            messages=request.messages,
-            max_tokens=request.max_tokens or 2048,
-            temperature=request.temperature,
-            top_p=request.top_p,
-        )
-        latency_ms = (time.perf_counter() - start_ts) * 1000.0
-        content = result["choices"][0]["message"]["content"]
-        usage = result.get("usage", {})
-        comp_tokens = int(usage.get("completion_tokens", max(1, len(content.split()))))
-        prompt_tokens = int(usage.get("prompt_tokens", 0))
-        tps = (comp_tokens / (latency_ms / 1000.0)) if latency_ms > 0 else 0.0
-
-        return InferenceResponseContract(
-            request_id=request.request_id,
-            model_id=request.model_id,
-            backend=InferenceBackendType.LLAMA_CPP,
-            content=content,
-            prompt_tokens=prompt_tokens,
-            completion_tokens=comp_tokens,
-            total_tokens=prompt_tokens + comp_tokens,
-            ttft_ms=round(latency_ms * 0.2, 2),
-            latency_ms=round(latency_ms, 2),
-            tokens_per_second=round(tps, 2),
-            finish_reason="stop",
         )
 
     def stream_tokens(self, request: InferenceRequestContract) -> Iterator[str]:
@@ -711,17 +638,14 @@ class SelfHostedInferenceClient:
 
 
 class AIInferenceClient(SelfHostedInferenceClient):
-    """
-    Unified async adapter for NVIDIA Nemotron 3 Ultra 550B (shared across all 4 LUMO tiers)
-    and self-hosted runtimes with true SSE streaming, zero-read-timeout streams, and pre-token retries.
-    """
+    """Async first-party adapter bridging legacy callers to `lumo_inference_adapter`."""
 
     def __init__(
         self,
         backend_type: Optional[str] = None,
         endpoint_url: Optional[str] = None,
         model_weights_path: Optional[str] = None,
-        timeout_seconds: float = 180.0,
+        timeout_seconds: float = 60.0,
     ) -> None:
         super().__init__(
             backend_type=backend_type,
@@ -741,39 +665,40 @@ class AIInferenceClient(SelfHostedInferenceClient):
                     write=30.0,
                     pool=15.0,
                 ),
-                limits=httpx.Limits(max_connections=64, max_keepalive_connections=24),
+                limits=httpx.Limits(max_connections=32, max_keepalive_connections=12),
             )
         return self._async_http
 
-    def load_model(self, model_slug: str) -> Dict[str, Any]:
-        health = self.check_health()
-        if not health.get("healthy"):
+    def load_model(self, model_slug: str = OFFICIAL_MODEL_ID) -> Dict[str, Any]:
+        try:
+            st = lumo_inference_adapter.load_model()
+            self._loaded_models.add(OFFICIAL_MODEL_ID)
             return {
-                "model_slug": model_slug,
+                "model_slug": OFFICIAL_MODEL_ID,
+                "loaded": bool(st.get("loaded")),
+                "status": "READY" if st.get("available") else str(st.get("status_code")),
+            }
+        except LumoInferenceUnavailableError as exc:
+            return {
+                "model_slug": model_slug or OFFICIAL_MODEL_ID,
                 "loaded": False,
                 "status": "BLOCKED",
-                "reason": health.get("status", LumoErrorCode.MODEL_NOT_CONFIGURED.value),
+                "reason": exc.status_code,
+                "detail": exc.message,
             }
-        self._loaded_models.add(model_slug)
-        return {"model_slug": model_slug, "loaded": True, "status": "READY"}
 
-    def unload_model(self, model_slug: str) -> Dict[str, Any]:
+    def unload_model(self, model_slug: str = OFFICIAL_MODEL_ID) -> Dict[str, Any]:
         self._loaded_models.discard(model_slug)
-        if self._llama_cpp_instance is not None:
-            self._llama_cpp_instance = None
-        return {"model_slug": model_slug, "loaded": False, "status": "UNLOADED"}
+        self._loaded_models.discard(OFFICIAL_MODEL_ID)
+        lumo_inference_adapter.unload_model()
+        return {"model_slug": OFFICIAL_MODEL_ID, "loaded": False, "status": "UNLOADED"}
 
     async def shutdown(self) -> None:
         self._loaded_models.clear()
-        self._llama_cpp_instance = None
+        await asyncio.to_thread(lumo_inference_adapter.unload_model)
         if self._async_http is not None and not self._async_http.is_closed:
             await self._async_http.aclose()
             self._async_http = None
-
-    def _resolve_backend_for_model(self, model_config: AIModelConfig) -> InferenceBackendType:
-        if model_config.provider_type == "nvidia_nim" and self._nvidia_enabled():
-            return InferenceBackendType.NVIDIA_NIM
-        return self.resolve_backend_type()
 
     async def stream_chat_events(
         self,
@@ -786,63 +711,48 @@ class AIInferenceClient(SelfHostedInferenceClient):
         stop_sequences: Optional[List[str]] = None,
         request_id: Optional[str] = None,
     ) -> AsyncGenerator[Dict[str, Any], None]:
+        _ = enable_thinking
         req_id = request_id or f"req-{uuid.uuid4().hex[:12]}"
         resolved_max_tokens = model_config.resolve_max_tokens(max_tokens)
         resolved_temp = (
             float(temperature)
             if temperature is not None
-            else float(getattr(model_config, "default_temperature", 1.0))
+            else float(getattr(model_config, "default_temperature", 0.7))
         )
         resolved_top_p = (
             float(top_p)
             if top_p is not None
-            else float(getattr(model_config, "default_top_p", 0.95))
+            else float(getattr(model_config, "default_top_p", 0.9))
         )
-        resolved_thinking = (
-            bool(enable_thinking)
-            if enable_thinking is not None
-            else bool(getattr(model_config, "enable_thinking", True))
-        )
-
-        if not self.is_configured():
-            raise InferenceConfigurationError(
-                LumoErrorCode.MODEL_NOT_CONFIGURED,
-                f"[{LumoErrorCode.MODEL_NOT_CONFIGURED.value}] Inference for '{model_config.slug}' is not configured. Set NVIDIA_API_KEY in backend environment variables.",
-            )
-
-        backend = self._resolve_backend_for_model(model_config)
-        upstream_model = (
-            self._get_nvidia_model_id()
-            if backend == InferenceBackendType.NVIDIA_NIM
-            else model_config.resolve_upstream_model()
-        )
-
-        req_contract = InferenceRequestContract(
-            request_id=req_id,
-            model_id=upstream_model,
-            messages=messages,
-            max_tokens=resolved_max_tokens,
-            temperature=resolved_temp,
-            top_p=resolved_top_p,
-            enable_thinking=resolved_thinking,
-            stream=True,
-            stop_sequences=stop_sequences or [],
-            timeout_seconds=self.timeout_seconds,
-        )
+        upstream_model = model_config.resolve_upstream_model()
 
         if self._test_transport is not None:
+            req_contract = InferenceRequestContract(
+                request_id=req_id,
+                model_id=upstream_model,
+                messages=messages,
+                max_tokens=resolved_max_tokens,
+                temperature=resolved_temp,
+                top_p=resolved_top_p,
+                stream=True,
+                stop_sequences=stop_sequences or [],
+                timeout_seconds=self.timeout_seconds,
+            )
             resp = await asyncio.to_thread(self.generate_contract, req_contract)
             if resp.error is not None:
                 raise InferenceConfigurationError(
                     resp.error.error_code,
                     f"[{resp.error.error_code.value}] Inference for '{model_config.slug}' failed: {resp.error.message}",
                 )
-            if resp.reasoning_content:
-                yield {"type": "reasoning", "delta": resp.reasoning_content}
             words = resp.content.split(" ") if resp.content else []
             for idx, word in enumerate(words):
                 if self.is_cancelled(req_id):
-                    yield {"type": "finish", "finish_reason": "cancelled", "usage": {}, "upstream_model": upstream_model}
+                    yield {
+                        "type": "finish",
+                        "finish_reason": "cancelled",
+                        "usage": {},
+                        "upstream_model": upstream_model,
+                    }
                     return
                 yield {"type": "content", "delta": word if idx == len(words) - 1 else f"{word} "}
             yield {
@@ -857,171 +767,156 @@ class AIInferenceClient(SelfHostedInferenceClient):
             }
             return
 
-        if backend == InferenceBackendType.NVIDIA_NIM or self.endpoint_url:
-            url = self._resolve_chat_completions_url(backend)
-            headers = self._build_request_headers(backend, stream=True)
-            payload = self._build_chat_payload(
-                backend=backend,
-                model_id=upstream_model,
-                messages=req_contract.messages,
-                max_tokens=req_contract.max_tokens,
-                temperature=req_contract.temperature,
-                top_p=req_contract.top_p,
-                stream=True,
-                enable_thinking=req_contract.enable_thinking,
-                stop_sequences=req_contract.stop_sequences,
-            )
-
-            with self._lock:
-                self._active_requests += 1
-                self._total_requests += 1
-
-            start_ts = time.perf_counter()
-            emitted_chunks = 0
-            finish_reason = "stop"
-            usage_data: Dict[str, Any] = {}
-            api_key_secret = self._get_nvidia_api_key()
-
+        # Primary path: first-party local LUMO Pro foundation engine
+        if not self.endpoint_url:
             try:
-                client = self._get_async_http()
-                max_stream_attempts = self.max_retries + 1
+                async for packet in lumo_inference_adapter.generate_stream(
+                    messages=messages,
+                    request_id=req_id,
+                    max_tokens=resolved_max_tokens,
+                    temperature=resolved_temp,
+                    top_p=resolved_top_p,
+                    stop_sequences=stop_sequences,
+                    timeout_sec=self.timeout_seconds,
+                ):
+                    ev = packet.get("event")
+                    data = packet.get("data") or {}
+                    if ev == "token" and data.get("delta"):
+                        yield {"type": "content", "delta": str(data["delta"])}
+                    elif ev == "done":
+                        yield {
+                            "type": "finish",
+                            "finish_reason": str(data.get("finish_reason") or "stop"),
+                            "usage": {
+                                "prompt_tokens": int(data.get("prompt_tokens") or 0),
+                                "completion_tokens": int(data.get("completion_tokens") or 0),
+                                "total_tokens": int(data.get("prompt_tokens") or 0)
+                                + int(data.get("completion_tokens") or 0),
+                            },
+                            "upstream_model": str(data.get("upstream_model") or upstream_model),
+                        }
+                return
+            except LumoInferenceUnavailableError as exc:
+                err_code = (
+                    LumoErrorCode.MODEL_NOT_CONFIGURED
+                    if exc.status_code
+                    in ("MODEL_NOT_CONFIGURED", "MODEL_NOT_TRAINED", "MODEL_CHECKPOINT_NOT_FOUND")
+                    else LumoErrorCode.AI_SERVICE_UNAVAILABLE
+                )
+                raise InferenceConfigurationError(
+                    err_code, f"[{exc.status_code}] {exc.message}"
+                ) from exc
 
-                for attempt in range(max_stream_attempts):
+        # Optional explicitly configured self-hosted internal endpoint (never external AI APIs)
+        self._validate_endpoint_url(self.endpoint_url)
+        backend = self.resolve_backend_type()
+        url = self._resolve_chat_completions_url(backend)
+        headers = self._build_request_headers(stream=True)
+        payload = self._build_chat_payload(
+            model_id=upstream_model,
+            messages=messages,
+            max_tokens=resolved_max_tokens,
+            temperature=resolved_temp,
+            top_p=resolved_top_p,
+            stream=True,
+            stop_sequences=stop_sequences,
+        )
+
+        with self._lock:
+            self._active_requests += 1
+            self._total_requests += 1
+
+        start_ts = time.perf_counter()
+        emitted_chunks = 0
+        finish_reason = "stop"
+        usage_data: Dict[str, Any] = {}
+
+        try:
+            client = self._get_async_http()
+            async with client.stream(
+                "POST",
+                url,
+                json=payload,
+                headers=headers,
+                timeout=_STREAM_HTTP_TIMEOUT,
+            ) as response:
+                if response.status_code == 429:
+                    raise InferenceConfigurationError(
+                        LumoErrorCode.RATE_LIMIT_EXCEEDED,
+                        f"[{LumoErrorCode.RATE_LIMIT_EXCEEDED.value}] Self-hosted inference server rate-limited (HTTP 429).",
+                    )
+                if response.status_code >= 400:
+                    raise InferenceConfigurationError(
+                        LumoErrorCode.AI_SERVICE_UNAVAILABLE,
+                        f"[{LumoErrorCode.AI_SERVICE_UNAVAILABLE.value}] Self-hosted inference server returned HTTP {response.status_code}.",
+                    )
+
+                line_iter = response.aiter_lines().__aiter__()
+                while True:
+                    chunk_timeout = 50.0 if emitted_chunks == 0 else 20.0
+                    try:
+                        line = await asyncio.wait_for(
+                            line_iter.__anext__(), timeout=chunk_timeout
+                        )
+                    except StopAsyncIteration:
+                        break
+                    except asyncio.TimeoutError:
+                        if emitted_chunks > 0:
+                            finish_reason = "stalled"
+                            break
+                        raise
                     if self.is_cancelled(req_id):
                         finish_reason = "cancelled"
                         break
-                    try:
-                        async with client.stream(
-                            "POST",
-                            url,
-                            json=payload,
-                            headers=headers,
-                            timeout=_STREAM_HTTP_TIMEOUT,
-                        ) as response:
-                            if response.status_code in (429, 502, 503, 504) and attempt < max_stream_attempts - 1:
-                                await response.aread()
-                                await asyncio.sleep(1.0 * (attempt + 1))
-                                continue
-
-                            if response.status_code == 429:
-                                body = await response.aread()
-                                safe_body = redact_secrets(body.decode("utf-8", "ignore")[:240], [api_key_secret])
-                                raise InferenceConfigurationError(
-                                    LumoErrorCode.RATE_LIMIT_EXCEEDED,
-                                    f"[{LumoErrorCode.RATE_LIMIT_EXCEEDED.value}] Upstream provider rate-limited (HTTP 429): {safe_body}",
-                                )
-                            if response.status_code >= 400:
-                                body = await response.aread()
-                                safe_body = redact_secrets(body.decode("utf-8", "ignore")[:240], [api_key_secret])
-                                raise InferenceConfigurationError(
-                                    LumoErrorCode.AI_SERVICE_UNAVAILABLE,
-                                    f"[{LumoErrorCode.AI_SERVICE_UNAVAILABLE.value}] Upstream returned HTTP {response.status_code}: {safe_body}",
-                                )
-
-                            line_iter = response.aiter_lines().__aiter__()
-                            while True:
-                                chunk_timeout = 50.0 if emitted_chunks == 0 else 20.0
-                                try:
-                                    line = await asyncio.wait_for(line_iter.__anext__(), timeout=chunk_timeout)
-                                except StopAsyncIteration:
-                                    break
-                                except asyncio.TimeoutError:
-                                    if emitted_chunks > 0:
-                                        finish_reason = "stalled"
-                                        break
-                                    raise
-                                if self.is_cancelled(req_id):
-                                    finish_reason = "cancelled"
-                                    break
-                                if not line or not line.startswith("data:"):
-                                    continue
-                                data_str = line[5:].strip()
-                                if not data_str or data_str == "[DONE]":
-                                    break
-                                try:
-                                    parsed = json.loads(data_str)
-                                except json.JSONDecodeError:
-                                    continue
-
-                                if isinstance(parsed.get("usage"), dict):
-                                    usage_data = parsed["usage"]
-
-                                choices = parsed.get("choices") or []
-                                if not choices:
-                                    continue
-                                choice0 = choices[0]
-                                if choice0.get("finish_reason"):
-                                    finish_reason = str(choice0["finish_reason"])
-
-                                delta_obj = choice0.get("delta") or {}
-                                reasoning_delta = delta_obj.get("reasoning_content")
-                                if reasoning_delta:
-                                    yield {"type": "reasoning", "delta": str(reasoning_delta)}
-
-                                content_delta = delta_obj.get("content")
-                                if content_delta is None and "content" in parsed and not delta_obj:
-                                    content_delta = parsed.get("content")
-                                if content_delta:
-                                    emitted_chunks += 1
-                                    yield {"type": "content", "delta": str(content_delta)}
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == "[DONE]":
                         break
-                    except InferenceConfigurationError:
-                        raise
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception:
-                        # Retry transient connection resets ONLY before any token has been streamed
-                        if emitted_chunks == 0 and attempt < max_stream_attempts - 1:
-                            await asyncio.sleep(1.0 * (attempt + 1))
-                            continue
-                        raise
+                    try:
+                        parsed = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(parsed.get("usage"), dict):
+                        usage_data = parsed["usage"]
+                    choices = parsed.get("choices") or []
+                    if not choices:
+                        continue
+                    choice0 = choices[0]
+                    if choice0.get("finish_reason"):
+                        finish_reason = str(choice0["finish_reason"])
+                    delta_obj = choice0.get("delta") or {}
+                    content_delta = delta_obj.get("content")
+                    if content_delta:
+                        emitted_chunks += 1
+                        yield {"type": "content", "delta": str(content_delta)}
 
-                latency_ms = (time.perf_counter() - start_ts) * 1000.0
-                tps = (emitted_chunks / (latency_ms / 1000.0)) if latency_ms > 0 else 0.0
-                self._record_success(latency_ms, tps)
-                yield {
-                    "type": "finish",
-                    "finish_reason": finish_reason,
-                    "usage": usage_data,
-                    "upstream_model": upstream_model,
-                }
-            except InferenceConfigurationError:
-                self._record_failure()
-                raise
-            except asyncio.CancelledError:
-                self.cancel_request(req_id)
-                raise
-            except Exception as exc:
-                self._record_failure()
-                safe_msg = redact_secrets(str(exc), [api_key_secret])
-                raise InferenceConfigurationError(
-                    LumoErrorCode.AI_SERVICE_UNAVAILABLE,
-                    f"[{LumoErrorCode.AI_SERVICE_UNAVAILABLE.value}] Streaming failed for '{model_config.slug}': {safe_msg}",
-                ) from exc
-            finally:
-                with self._lock:
-                    self._active_requests = max(0, self._active_requests - 1)
-                self._clear_cancelled(req_id)
-            return
-
-        if self.model_weights_path:
-            llm = await asyncio.to_thread(self._get_or_load_llama_cpp)
-            stream_iter = llm.create_chat_completion(
-                messages=req_contract.messages,
-                max_tokens=req_contract.max_tokens or 2048,
-                temperature=req_contract.temperature,
-                top_p=req_contract.top_p,
-                stream=True,
-            )
-            for chunk in stream_iter:
-                if self.is_cancelled(req_id):
-                    yield {"type": "finish", "finish_reason": "cancelled", "usage": {}, "upstream_model": upstream_model}
-                    return
-                delta = chunk.get("choices", [{}])[0].get("delta", {}).get("content") or ""
-                if delta:
-                    yield {"type": "content", "delta": delta}
-            yield {"type": "finish", "finish_reason": "stop", "usage": {}, "upstream_model": upstream_model}
-            return
+            latency_ms = (time.perf_counter() - start_ts) * 1000.0
+            tps = (emitted_chunks / (latency_ms / 1000.0)) if latency_ms > 0 else 0.0
+            self._record_success(latency_ms, tps)
+            yield {
+                "type": "finish",
+                "finish_reason": finish_reason,
+                "usage": usage_data,
+                "upstream_model": upstream_model,
+            }
+        except InferenceConfigurationError:
+            self._record_failure()
+            raise
+        except asyncio.CancelledError:
+            self.cancel_request(req_id)
+            raise
+        except Exception as exc:
+            self._record_failure()
+            safe_msg = redact_secrets(str(exc))
+            raise InferenceConfigurationError(
+                LumoErrorCode.AI_SERVICE_UNAVAILABLE,
+                f"[{LumoErrorCode.AI_SERVICE_UNAVAILABLE.value}] Streaming failed for '{model_config.slug}': {safe_msg}",
+            ) from exc
+        finally:
+            with self._lock:
+                self._active_requests = max(0, self._active_requests - 1)
+            self._clear_cancelled(req_id)
 
     async def stream_chat_completion(
         self,
@@ -1033,7 +928,7 @@ class AIInferenceClient(SelfHostedInferenceClient):
         request_id: Optional[str] = None,
         enable_thinking: Optional[bool] = None,
     ) -> AsyncGenerator[str, None]:
-        """Backward-compatible content-only stream (never leaks reasoning_content into final answer)."""
+        """Backward-compatible content-only stream."""
         async for evt in self.stream_chat_events(
             model_config=model_config,
             messages=messages,

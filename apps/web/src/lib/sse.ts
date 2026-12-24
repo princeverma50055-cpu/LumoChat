@@ -5,26 +5,66 @@ export interface SseEvent {
 }
 
 export interface ConsumeSseOptions {
+  /** Optional AbortSignal to cancel the stream */
+  signal?: AbortSignal;
+  /** Max silence before the very first chunk/event arrives (default: falls back to idle/stall timeout) */
+  firstEventTimeoutMs?: number;
+  /** Max silence between subsequent chunks (alias/override for stallTimeoutMs) */
+  idleTimeoutMs?: number;
   /** Max silence between chunks before triggering stall recovery (default: 18000ms) */
   stallTimeoutMs?: number;
+  /** Optional callback fired when either first-event or idle timeout triggers */
+  onTimeout?: (kind: "first_event" | "idle") => void;
   /** Optional callback fired if stream stalls */
   onStall?: () => void;
-  /** Optional callback for every raw chunk received (useful for liveness telemetry) */
+  /** Optional callback for every raw chunk or keep-alive ping received */
   onHeartbeat?: () => void;
+}
+
+function isAbortSignal(
+  value: AbortSignal | ConsumeSseOptions | undefined
+): value is AbortSignal {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "aborted" in value &&
+    typeof (value as AbortSignal).addEventListener === "function"
+  );
 }
 
 /**
  * Bulletproof SSE parser engineered for mobile networks, Render/Vercel proxies,
- * and multi-provider LLM streams. Handles split UTF-8 characters, CRLF/LF lines,
- * multi-line `data:` payloads, and idle stream stalls without freezing UI state.
+ * and self-hosted LLM streams. Handles split UTF-8 characters, CRLF/LF lines,
+ * multi-line `data:` payloads, cold-start first-event timeouts, and idle stalls
+ * without freezing UI state.
+ *
+ * Accepts either:
+ *   - `consumeSseStream(body, onEvent, abortSignal, options)`
+ *   - `consumeSseStream(body, onEvent, { signal, firstEventTimeoutMs, idleTimeoutMs, onTimeout })`
  */
 export async function consumeSseStream(
   stream: ReadableStream<Uint8Array>,
   onEvent: (ev: SseEvent) => void,
-  signal?: AbortSignal,
+  signalOrOptions?: AbortSignal | ConsumeSseOptions,
   options: ConsumeSseOptions = {}
 ): Promise<void> {
-  const { stallTimeoutMs = 18_000, onStall, onHeartbeat } = options;
+  const resolvedOptions: ConsumeSseOptions = isAbortSignal(signalOrOptions)
+    ? { ...options, signal: signalOrOptions }
+    : { ...(signalOrOptions ?? {}), ...options };
+
+  const {
+    signal,
+    stallTimeoutMs = 18_000,
+    firstEventTimeoutMs,
+    idleTimeoutMs,
+    onTimeout,
+    onStall,
+    onHeartbeat,
+  } = resolvedOptions;
+
+  const effectiveIdleTimeoutMs = idleTimeoutMs ?? stallTimeoutMs;
+  const effectiveFirstTimeoutMs = firstEventTimeoutMs ?? effectiveIdleTimeoutMs;
+
   const reader = stream.getReader();
   const decoder = new TextDecoder("utf-8");
 
@@ -42,18 +82,20 @@ export async function consumeSseStream(
     }
   };
 
-  const resetWatchdog = () => {
+  const resetWatchdog = (isInitial: boolean) => {
     clearWatchdog();
-    if (stallTimeoutMs <= 0) return;
+    const timeoutMs = isInitial ? effectiveFirstTimeoutMs : effectiveIdleTimeoutMs;
+    if (timeoutMs <= 0) return;
     stallTimer = setTimeout(() => {
       stalled = true;
+      onTimeout?.(isInitial ? "first_event" : "idle");
       onStall?.();
       try {
         void reader.cancel("SSE stream stalled");
       } catch {
         // Ignore cancel errors
       }
-    }, stallTimeoutMs);
+    }, timeoutMs);
   };
 
   const dispatchIfPending = () => {
@@ -117,13 +159,13 @@ export async function consumeSseStream(
   }
 
   try {
-    resetWatchdog();
+    resetWatchdog(true);
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       if (signal?.aborted || stalled) break;
 
-      resetWatchdog();
+      resetWatchdog(false);
       onHeartbeat?.();
 
       buffer += decoder.decode(value, { stream: true });
@@ -147,7 +189,7 @@ export async function consumeSseStream(
     }
     dispatchIfPending();
 
-    if (stalled) {
+    if (stalled && !signal?.aborted) {
       onEvent({
         event: "stall",
         data: JSON.stringify({

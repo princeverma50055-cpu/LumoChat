@@ -1,20 +1,23 @@
-"""LUMO Pro independent foundation-model package."""
+"""Hardware inspection and training preflight verification for LUMO Pro."""
 
 from __future__ import annotations
 
-from lumo_foundation.model import (
-    LumoCausalLMOutput,
-    LumoProConfig,
-    LumoProForCausalLM,
-    ParameterReport,
+from lumo_foundation.hardware.detect import (
+    GPUDeviceInfo,
+    HardwareProfile,
+    PrecisionChoice,
+    PreflightReport,
+    detect_hardware,
+    evaluate_training_preflight,
+    resolve_device_and_precision,
 )
 
-__version__ = "0.1.0"
-
 __all__ = [
-    "__version__",
-    "LumoProConfig",
-    "LumoProForCausalLM",
-    "LumoCausalLMOutput",
-    "ParameterReport",
+    "PrecisionChoice",
+    "GPUDeviceInfo",
+    "HardwareProfile",
+    "PreflightReport",
+    "detect_hardware",
+    "resolve_device_and_precision",
+    "evaluate_training_preflight",
 ]

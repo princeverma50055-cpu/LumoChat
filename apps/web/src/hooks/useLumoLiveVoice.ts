@@ -262,12 +262,17 @@ export function useLumoLiveVoice({
 
   // Preload browser speech synthesis voices immediately
   useEffect(() => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.getVoices();
-      const onVoices = () => window.speechSynthesis.getVoices();
-      window.speechSynthesis.addEventListener?.("voiceschanged", onVoices);
-      return () => window.speechSynthesis.removeEventListener?.("voiceschanged", onVoices);
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return undefined;
     }
+    window.speechSynthesis.getVoices();
+    const onVoices = () => {
+      window.speechSynthesis.getVoices();
+    };
+    window.speechSynthesis.addEventListener?.("voiceschanged", onVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.("voiceschanged", onVoices);
+    };
   }, []);
 
   const stopWaveAndLipSync = useCallback(() => {
@@ -466,9 +471,6 @@ export function useLumoLiveVoice({
         }
       };
 
-      utter.onend = finishOnce;
-      utter.onerror = finishOnce;
-
       // Android/Chrome safety watchdog in case onend drops
       const estDurationMs = Math.max(3500, clean.length * 95);
       const safetyTimer = setTimeout(finishOnce, estDurationMs + 2500);
@@ -539,7 +541,7 @@ export function useLumoLiveVoice({
 
   /**
    * Ultra-Fast Direct Streaming Voice Pipeline:
-   * Streams directly from /api/lumo (fast path) and starts speaking
+   * Streams directly from /api/lumo (official lumo-pro path) and starts speaking
    * the VERY FIRST sentence immediately while the rest is still generating!
    */
   const sendLiveVoicePrompt = useCallback(
@@ -622,8 +624,7 @@ export function useLumoLiveVoice({
       };
 
       try {
-        // Fast low-latency route: prefer lumo-lite for instant voice unless user explicitly wants pro
-        const fastModel = modelSlug === "lumo-pro-ultra" ? "lumo-lite" : modelSlug || "lumo-lite";
+        const activeVoiceModel = modelSlug === "lumo-pro" ? "lumo-pro" : "lumo-pro";
 
         const res = await fetch("/api/lumo", {
           method: "POST",
@@ -633,7 +634,7 @@ export function useLumoLiveVoice({
           },
           signal: ctrl.signal,
           body: JSON.stringify({
-            model: fastModel,
+            model: activeVoiceModel,
             stream: true,
             messages: [
               { role: "system", content: voiceSystemPrompt },

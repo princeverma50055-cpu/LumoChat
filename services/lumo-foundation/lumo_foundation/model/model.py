@@ -141,8 +141,9 @@ class LumoProForCausalLM(nn.Module):
                     s: torch.Tensor,
                     am: torch.Tensor | None,
                     dids: torch.Tensor | None,
+                    target_layer: LumoTransformerBlock = layer,
                 ) -> torch.Tensor:
-                    out_hs, _, _ = layer(
+                    out_hs, _, _ = target_layer(
                         hidden_states=hs,
                         cos=c,
                         sin=s,

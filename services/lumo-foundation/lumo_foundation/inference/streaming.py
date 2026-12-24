@@ -37,12 +37,20 @@ class StreamChunk:
 
 
 class StopSequenceBuffer:
-    """Holds back a minimal tail window so partial stop sequences are never prematurely streamed."""
+    """Holds back only the exact trailing suffix that could start a configured stop sequence."""
 
     def __init__(self, stop_sequences: list[str]) -> None:
         self.stop_sequences = [s for s in stop_sequences if s]
         self.max_stop_len = max((len(s) for s in self.stop_sequences), default=0)
         self._buffer = ""
+
+    def _longest_partial_prefix_holdback(self) -> int:
+        max_check = min(len(self._buffer), max(0, self.max_stop_len - 1))
+        for k in range(max_check, 0, -1):
+            suffix = self._buffer[-k:]
+            if any(seq.startswith(suffix) for seq in self.stop_sequences):
+                return k
+        return 0
 
     def push(self, new_text: str) -> tuple[str, str | None]:
         """Append new decoded text and return (safe_text_to_emit, matched_stop_or_None)."""
@@ -68,8 +76,8 @@ class StopSequenceBuffer:
             self._buffer = ""
             return safe_prefix, matched
 
-        # Keep at most (max_stop_len - 1) trailing chars buffered in case a stop sequence spans chunks
-        holdback = max(0, self.max_stop_len - 1)
+        # Hold back only the exact longest suffix that matches a prefix of any stop sequence
+        holdback = self._longest_partial_prefix_holdback()
         if len(self._buffer) > holdback:
             emit_len = len(self._buffer) - holdback
             safe = self._buffer[:emit_len]

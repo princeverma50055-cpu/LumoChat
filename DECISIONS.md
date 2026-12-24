@@ -1,9 +1,6 @@
-
-### File 10: `DECISIONS.md`
-```markdown
 # LUMO — Architectural Decision Records (ADRs)
 
-**Owner:** Prince Verma | ProjectX Hub (`https://projectxhub.in`)
+**Owner:** Prince Verma | ProjectX Hub (`[https://projectxhub.in](https://projectxhub.in)`)
 
 ---
 

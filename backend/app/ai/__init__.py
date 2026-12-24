@@ -1,22 +1,33 @@
 from __future__ import annotations
 
-from app.ai.client import AIInferenceClient, SelfHostedInferenceClient, ai_client
-from app.ai.orchestrator import AIOrchestrator, ai_orchestrator
+from app.ai.lumo_adapter import (
+    OFFICIAL_MODEL_ID,
+    AdapterGenerationMetrics,
+    LumoBackendInferenceAdapter,
+    LumoInferenceUnavailableError,
+    lumo_inference_adapter,
+)
 from app.ai.prompt_builder import PromptBuilder, prompt_builder
-from app.ai.registry import AIModelConfig, ModelRegistry, model_registry
+from app.ai.registry import (
+    OFFICIAL_LUMO_MODEL_IDS,
+    AIModelConfig,
+    ModelRegistry,
+    model_registry,
+)
 from app.ai.telemetry import HardwareTelemetry, hardware_telemetry
 
 __all__ = [
-    "AIInferenceClient",
     "AIModelConfig",
-    "AIOrchestrator",
+    "AdapterGenerationMetrics",
     "HardwareTelemetry",
+    "LumoBackendInferenceAdapter",
+    "LumoInferenceUnavailableError",
     "ModelRegistry",
+    "OFFICIAL_LUMO_MODEL_IDS",
+    "OFFICIAL_MODEL_ID",
     "PromptBuilder",
-    "SelfHostedInferenceClient",
-    "ai_client",
-    "ai_orchestrator",
     "hardware_telemetry",
+    "lumo_inference_adapter",
     "model_registry",
     "prompt_builder",
 ]

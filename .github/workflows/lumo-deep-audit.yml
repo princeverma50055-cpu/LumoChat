@@ -22,15 +22,15 @@ jobs:
           PYTORCH_HOST="download.pytorch.org"
           python3 -m pip install --upgrade pip
           pip install torch --index-url "https://${PYTORCH_HOST}/whl/cpu"
-          pip install safetensors tokenizers PyYAML tqdm numpy pytest pytest-asyncio ruff pydantic pydantic-settings httpx
-          pip install --no-deps -e services/lumo-foundation || true
+          pip install "safetensors>=0.4.3,<1.0.0" "tokenizers>=0.19.0,<1.0.0" PyYAML tqdm numpy pytest pytest-asyncio ruff pydantic pydantic-settings httpx
+          pip install --no-deps -e services/lumo-foundation
 
       - name: Run Line-by-Line Static, Copy-Paste & Runtime Checks
         id: audit
         run: |
           mkdir -p audit_output
           python3 - << 'EOF' | tee audit_output/DEEP_AUDIT_REPORT.txt
-          import ast, os, py_compile, subprocess, sys
+          import ast, json, os, py_compile, subprocess, sys
           from pathlib import Path
 
           root = Path(".")
@@ -98,8 +98,14 @@ jobs:
 
           print("\n=== 3. REPO AUDIT (SECRETS & EXTERNAL PROVIDERS) ===")
           if Path("scripts/audit_repo.py").is_file():
-              a = subprocess.run([sys.executable, "scripts/audit_repo.py"], capture_output=True, text=True)
+              a = subprocess.run(
+                  [sys.executable, "scripts/audit_repo.py", "--output", "audit_output/audit_full.json"],
+                  capture_output=True, text=True
+              )
               print(a.stdout)
+              if Path("audit_output/audit_full.json").is_file():
+                  full = json.loads(Path("audit_output/audit_full.json").read_text(encoding="utf-8"))
+                  print("Potential secret hits (redacted):", json.dumps(full.get("potential_hardcoded_secrets", []), indent=2))
               if a.stderr:
                   print(a.stderr)
 
@@ -116,63 +122,10 @@ jobs:
                   print(v.stderr)
           EOF
 
-      - name: Pack Line-Numbered Code Bundles for AI Review
-        if: always()
-        run: |
-          python3 - << 'EOF'
-          from pathlib import Path
-
-          out = Path("audit_output")
-          out.mkdir(exist_ok=True)
-
-          groups = {
-              "bundle_1_model_tokenizer_data.txt": [
-                  "services/lumo-foundation/lumo_foundation/model",
-                  "services/lumo-foundation/lumo_foundation/tokenizer",
-                  "services/lumo-foundation/lumo_foundation/data",
-              ],
-              "bundle_2_train_ckpt_post_eval.txt": [
-                  "services/lumo-foundation/lumo_foundation/hardware",
-                  "services/lumo-foundation/lumo_foundation/training",
-                  "services/lumo-foundation/lumo_foundation/checkpointing",
-                  "services/lumo-foundation/lumo_foundation/post_training",
-                  "services/lumo-foundation/lumo_foundation/evaluation",
-              ],
-              "bundle_3_inf_utils_scripts_backend.txt": [
-                  "services/lumo-foundation/lumo_foundation/inference",
-                  "services/lumo-foundation/lumo_foundation/utils",
-                  "services/lumo-foundation/lumo_foundation/scripts",
-                  "scripts/audit_repo.py",
-                  "scripts/verify_lumo_e2e.py",
-                  "backend/app/core/config.py",
-                  "backend/app/ai/lumo_adapter.py",
-                  "backend/app/ai/registry.py",
-                  "backend/app/ai/model_fallback_router.py",
-                  "backend/app/api/routers/ai.py",
-                  "backend/app/api/routers/chat.py",
-                  "backend/app/services/chat_service.py",
-                  "backend/app/rag/embedder.py",
-                  "apps/web/src/app/api/lumo/route.ts",
-              ],
-          }
-
-          for bundle_name, entries in groups.items():
-              lines_out = []
-              for entry in entries:
-                  p = Path(entry)
-                  files = sorted(p.rglob("*.py")) if p.is_dir() else ([p] if p.is_file() else [])
-                  for f in files:
-                      lines_out.append(f"\n{'='*70}\nFILE: {f.as_posix()}\n{'='*70}")
-                      for ln, content in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                          lines_out.append(f"{ln:4d} | {content}")
-              (out / bundle_name).write_text("\n".join(lines_out) + "\n", encoding="utf-8")
-              print(f"Wrote {bundle_name} ({(out / bundle_name).stat().st_size} bytes)")
-          EOF
-
-      - name: Upload Audit Report & Code Bundles
+      - name: Upload Audit Report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: lumo-deep-audit-and-bundles
-          path: audit_output/
+          path: audit_output/DEEP_AUDIT_REPORT.txt
           retention-days: 7

@@ -1,16 +1,3 @@
-
-* **VALIDATION:** Confirm file exists at `docs/LUMO_SECURITY_GUIDE.md`.
-* **INTEGRATION:** Part 13 & Part 19 mandatory security documentation.
-
----
-
-### FILE: `services/lumo-foundation/tests/test_security.py`
-* **ACTION:** ADD
-* **PURPOSE:** Mandatory Part 17 security test suite verifying: (1) zero external AI provider network calls during local inference, (2) missing/untrained model honest error codes, (3) unauthorized training and runaway compute limits blocked, (4) unsafe file paths, symlink escapes, and `.py`/`.pkl` uploads rejected, (5) secrets scrubbed from logs and audit trails, and (6) production env validation.
-* **DEPENDENCIES:** `io`, `json`, `logging`, `socket`, `pathlib`, `pytest`, `torch`, `lumo_foundation.{checkpointing,inference,model,tokenizer,training,utils}`.
-* **COMPLETE CODE:**
-
-```python
 """Mandatory security, privacy, isolation, and anti-external-provider tests for LUMO Pro."""
 
 from __future__ import annotations

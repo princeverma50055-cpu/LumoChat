@@ -157,4 +157,3 @@ def test_document_packing_and_tamper_detection(trained_tokenizer_dir: Path) -> N
 
     with pytest.raises(TokenizerIntegrityError, match="SHA-256 mismatch"):
         LumoTokenizer.load(trained_tokenizer_dir, verify_checksums=True)
-l

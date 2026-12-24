@@ -17,7 +17,6 @@ from lumo_foundation.tokenizer.special_tokens import (
     ChatMessage,
     LumoSpecialTokens,
     format_chat_prompt,
-    format_chat_turn,
 )
 from lumo_foundation.tokenizer.train_tokenizer import compute_file_sha256
 

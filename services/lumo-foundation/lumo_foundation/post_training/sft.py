@@ -566,10 +566,12 @@ class LumoSFTTrainer:
                         labels=labels,
                     )
                     assert out.loss is not None
-                    raw_loss = float(out.loss.detach().to(torch.float32).item())
-                    if not math.isfinite(raw_loss):
-                        raise RuntimeError(f"Non-finite SFT loss at step {global_step + 1}: {raw_loss}")
-                    (out.loss / float(grad_accum)).backward()
+                    scaled_loss = out.loss / float(grad_accum)
+
+                raw_loss = float(out.loss.detach().to(torch.float32).item())
+                if not math.isfinite(raw_loss):
+                    raise RuntimeError(f"Non-finite SFT loss at step {global_step + 1}: {raw_loss}")
+                scaled_loss.backward()
 
                 accum_loss += raw_loss
                 accum_tokens += valid_tokens

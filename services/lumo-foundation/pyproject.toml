@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "lumo-foundation"
 version = "0.1.0"
 description = "LUMO Pro independent PyTorch foundation model, tokenizer, dataset, training, evaluation, and local inference package."
-readme = "README.md"
 requires-python = ">=3.10"
 authors = [
   { name = "Prince Verma", email = "founder@projectxhub.in" },
